@@ -350,6 +350,7 @@ file's header.
 
 | Version | Date       | Changes |
 |---------|------------|---------|
+| 1.1.2   | 2026-11-30 | Add the v0.37.2 changelog entry |
 | 1.1.1   | 2026-11-30 | Add the v0.37.1 changelog entry |
 | 1.1.0   | 2026-11-30 | Add the 44-second video tour (English, with a French link) |
 | 1.0.7   | 2026-11-28 | Add the v0.37.0 changelog entry |
@@ -362,6 +363,22 @@ file's header.
 | 1.0.0   | 2026-09-01 | Initialize; add a CI section (local flags + hosted GitHub/GitLab integrations), document `--to-dico`/`--to-preview`/`--lint`/`--fail-on`, add the blog link, reconcile the tested-at-scale figure |
 
 ## Changelog
+
+### v0.37.2 — Files read natively get their own dialect label (2026-11-30)
+
+- A file the PostgreSQL parser reads although it is written for another
+  database is now labelled with that dialect, in the page header and in
+  `--diagnose`. The evidence comes from parsed column types (`VARCHAR2`,
+  `NUMBER`, `NVARCHAR`, `UNIQUEIDENTIFIER`, `TINYINT`…), SQLite functions in
+  defaults (`datetime('now')`, `randomblob()`), and statements PostgreSQL never
+  accepts (`PRAGMA`, `GO`, a lone `/`, `IDENTITY(1,1)`, `AUTO_INCREMENT`,
+  `ENGINE =`), ignoring comments and string literals. A type the file declares
+  itself is not evidence; `bit` and `money` stay PostgreSQL.
+- Across 9,908 test `.sql` files, 1,148 files change label (529 Oracle,
+  225 MySQL, 219 SQL Server, 148 SQLite, 27 ClickHouse); tables, columns, keys
+  and indexes are unchanged. Checked against a PostgreSQL 18 load of the
+  corpus: every relabelled file is one PostgreSQL refuses, except one whose
+  tables are all commented out.
 
 ### v0.37.1 — The detail panel stays within its width (2026-11-30)
 
