@@ -136,6 +136,8 @@ jobs:
           ./mcdview.py exemples/boutique_v2.sql --diff exemples/boutique_v1.sql \
               -o _site/exemples/boutique-diff.html --titre "Shop schema v1 → v2 (diff)" --lang en --no-credit
           cp docs/index.html _site/index.html
+          # the README's video tour plays from Pages (GitHub does not play a repo mp4 inline)
+          cp -r docs/video _site/video
       - name: validate generated HTML (structure + data island)
         run: ./tests/valider_html.py _site/exemples/*.html
       # third-party action with access to the job: pinned by commit
