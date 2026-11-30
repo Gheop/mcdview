@@ -23,6 +23,13 @@ shareable link) · **[Live demo](https://gheop.github.io/mcdview/)** ·
 *Overview → rearrange → click a table to isolate it with its related tables →
 search. [Open the live, interactive version.](https://gheop.github.io/mcdview/exemples/chinook.html)*
 
+### mcdview in 44 seconds
+
+[![mcdview in 44 seconds: one command, overview, isolate a table, key hover, search, dark theme, diff, input formats](docs/video/poster.webp)](https://gheop.github.io/mcdview/video/mcdview-en.mp4)
+
+*A 44-second tour, with sound. [Watch it](https://gheop.github.io/mcdview/video/mcdview-en.mp4)
+([en français](https://gheop.github.io/mcdview/video/mcdview-fr.mp4)).*
+
 ### The same tool renders a model right here
 
 `mcdview model.sql --to-mermaid` emits a Mermaid `erDiagram` that GitHub and
@@ -343,6 +350,7 @@ file's header.
 
 | Version | Date       | Changes |
 |---------|------------|---------|
+| 1.1.0   | 2026-11-30 | Add the 44-second video tour (English, with a French link) |
 | 1.0.7   | 2026-11-28 | Add the v0.37.0 changelog entry |
 | 1.0.6   | 2026-11-28 | Add the v0.36.0 changelog entry |
 | 1.0.5   | 2026-11-28 | Add the v0.35.0 changelog entry; document link and key-column hover, focus degree, several-table focus and the schema toggle |
