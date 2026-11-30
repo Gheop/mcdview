@@ -217,6 +217,12 @@ __FAVICON__
   #panneau .ic { width: 22px; }
   #panneau .ty { opacity: .6; font-size: 12px; }
   #panneau .ccom { font-size: 11.5px; opacity: .65; font-style: italic; }
+  /* long names and DEFAULTs (nextval('public.x_id_seq'::regclass)) have no
+     break point: let them wrap anywhere, or the table outgrows the panel,
+     clips the type column and a column search scrolls the panel sideways.
+     Types keep breaking between words only. */
+  #panneau { overflow-wrap: anywhere; }
+  #panneau td.ty { overflow-wrap: normal; }
   #panneau a { color: var(--ligne-vive); cursor: pointer; text-decoration: none; }
   #panneau h4 { margin: 14px 0 4px; font-size: 13px; text-transform: uppercase;
     letter-spacing: .04em; opacity: .7; }
