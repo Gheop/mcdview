@@ -869,6 +869,66 @@ SEUIL_ECHANTILLON = 25000
 RE_MARQUE_MYSQL = re.compile(r'\bAUTO_INCREMENT\b|\)\s*ENGINE\s*=', re.I)
 
 
+# The label of a file the native parser reads although it is another dialect
+# (it stays tolerant of foreign syntax). Evidence comes first from parsed
+# column types, which no comment, string or data row can fake, then from
+# statements PostgreSQL never accepts. A type the file declares itself
+# (CREATE TYPE / DOMAIN) is not evidence. bit and money are PostgreSQL types.
+TYPES_ETRANGERS = [
+    ('oracle', re.compile(r'(?:n?varchar2|number|n?clob|long\s+raw|raw|binary_float|binary_double)\b')),
+    ('tsql', re.compile(r'(?:nvarchar|nchar|ntext|datetime2|datetimeoffset|smalldatetime'
+                        r'|uniqueidentifier)\b|n?varchar\s*\(\s*max\s*\)')),
+    ('mysql', re.compile(r'(?:mediumint|tinytext|mediumtext|longtext|tinyblob|mediumblob'
+                         r'|longblob|year)\b|(?:enum|set)\s*\(|.*\bunsigned\b')),
+]
+# written by several dialects: they decide only when nothing more specific shows
+RE_TYPES_PARTAGES = re.compile(r'(?:tinyint|datetime)\b')
+# line-anchored with [ \t] only: \s would cross newlines and go quadratic on
+# a run of blank lines
+RE_INSTR_ETRANGERE = re.compile(
+    r'^[ \t]*(?:(PRAGMA[ \t]+(\w+))|(GO)[ \t]*$|(/)[ \t]*$)'
+    r'|\b(WITHOUT[ \t]+ROWID)\b|\)[ \t]*(ENGINE)[ \t]*=[ \t]*(\w*)', re.I | re.M)
+PRAGMAS_ORACLE = {'autonomous_transaction', 'exception_init', 'serially_reusable',
+                  'restrict_references', 'inline', 'udf'}
+RE_TYPE_DECLARE = re.compile(r'\bCREATE\s+(?:TYPE|DOMAIN)\s+(?:[\w"]+\.)?"?(\w+)', re.I)
+
+
+def dialecte_marque(tables, apercu):
+    """The dialect a natively parsed file is written in: 'postgresql' unless
+    its column types or statements belong to another dialect."""
+    declares = {m.group(1).lower() for m in RE_TYPE_DECLARE.finditer(apercu)}
+    score = dict.fromkeys(('oracle', 'tsql', 'mysql', 'sqlite', 'clickhouse'), 0)
+    partages = 0
+    for t in tables.values():
+        for c in t['cols']:
+            ty = c['type'].strip().strip('"').lower()
+            if not ty or ty.split('(')[0].split('.')[-1].strip() in declares:
+                continue
+            for d, motif in TYPES_ETRANGERS:
+                if motif.match(ty):
+                    score[d] += 1
+                    break
+            else:
+                if RE_TYPES_PARTAGES.match(ty):
+                    partages += 1
+    texte = sans_commentaires_bloc(apercu)
+    for m in RE_INSTR_ETRANGERE.finditer(texte):
+        if m.group(1):
+            score['oracle' if m.group(2).lower() in PRAGMAS_ORACLE else 'sqlite'] += 3
+        elif m.group(3):
+            score['tsql'] += 3
+        elif m.group(4):
+            score['oracle'] += 3
+        elif m.group(5):
+            score['sqlite'] += 3
+        else:
+            score['clickhouse' if 'tree' in m.group(7).lower() or m.group(7).lower() in ('log', 'memory') else 'mysql'] += 3
+    meilleur = max(score, key=score.get)  # ties: the order above
+    if score[meilleur]:
+        return meilleur
+    return 'mysql' if partages else 'postgresql'
+
+
 def ressemble_postgres(chemin, src=None):
     """False when the DDL is clearly another dialect the regex parser would
     mangle: backticks (never valid PostgreSQL), AUTOINCREMENT (SQLite) or
@@ -928,6 +988,7 @@ def analyser(chemin, dialecte='auto'):
                 # sqlglot wins when it reads more tables, never on a tie,
                 # since it rewrites the declared types (NUMBER -> decimal,
                 # timestamptz -> timestamp)
+                pg = (pg[0], pg[1], dialecte_marque(pg[0], apercu))
                 marque_mysql = bool(RE_MARQUE_MYSQL.search(apercu))
                 if not marque_mysql and not tete_hors_natif(apercu):
                     return pg

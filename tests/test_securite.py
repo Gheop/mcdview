@@ -168,6 +168,12 @@ def sqlite_seul(chemin):
     mcdview.types_mots_sqlite(Path(chemin).read_text())
 
 
+def marque_seul(chemin):
+    texte = Path(chemin).read_text()
+    table = mcdview.nouvelle_table('public', 't', [mcdview.nouvelle_colonne('a', texte[:200000])])
+    mcdview.dialecte_marque({'public.t': table}, texte)
+
+
 def verifier_dos_natifs(echecs):
     """The native parsers reachable from an upload (.mmd/.md, .rb, .ts) must respect
     the same DoS budget — their block extraction used to backtrack on crafted
@@ -211,6 +217,11 @@ def verifier_dos_natifs(echecs):
         ('drizzle défauts ouverts', mcdview.analyser_drizzle, '.ts',
          'const a = pgTable("t", {\n' + 'a: text().default(sql`"(' * 15000),
         # same for SQLite's type names of several words
+        # the label of a natively read file of another dialect: blank runs on
+        # line-anchored markers, an ENGINE never reached, a huge type
+        ('marques de dialecte', marque_seul, '.sql',
+         ' \t\n' * 300000 + 'PRAGMA' + ' \t' * 300000 + ')' + ' \t' * 300000 + 'ENGINE'
+         + ' ' * 300000 + 'CREATE TYPE ' * 50000 + 'CREATE DOMAIN "' + 'a' * 300000 + '.'),
         ('sqlite mot géant', sqlite_seul, '.sql',
          'native\n(' + 'a' * 1000000 + ' \t\n' * 300000 + 'x'),
         ('sqlite presque', sqlite_seul, '.sql', ',a native\n' * 100000 + '(a unsigned big x' * 100000),

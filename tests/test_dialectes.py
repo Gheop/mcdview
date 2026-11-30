@@ -210,6 +210,29 @@ def principal():
     if cols != [('title', ''), ('body', '')]:
         echecs.append(f'SQLite FTS5 columns: {cols}')
 
+    # a file the native parser reads although it is another dialect keeps
+    # its tables and gets its own label; a PostgreSQL file that names a
+    # foreign type in a comment, a string or its own domain stays postgresql
+    cas = {
+        'oracle': 'CREATE TABLE emp (\n  id NUMBER(10) NOT NULL,\n  nom VARCHAR2(50),\n'
+                  '  CONSTRAINT emp_pk PRIMARY KEY (id)\n);\n/\n',
+        'oracle ': 'CREATE TABLE a (\n  id integer\n);\nCREATE OR REPLACE PROCEDURE p IS\n'
+                   '  PRAGMA AUTONOMOUS_TRANSACTION;\nBEGIN NULL; END;\n',
+        'tsql': 'CREATE TABLE client (\n  id UNIQUEIDENTIFIER NOT NULL,\n  nom NVARCHAR(MAX)\n);\nGO\n',
+        'sqlite': 'PRAGMA foreign_keys = ON;\nCREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  txt TEXT\n);\n',
+        'mysql': 'CREATE TABLE log (\n  id integer NOT NULL,\n  quand DATETIME,\n  n TINYINT\n);\n',
+        'postgresql': "CREATE DOMAIN number AS numeric(10);\n/* old schema: nom VARCHAR2(50)\n/\n*/\n"
+                      "CREATE TABLE public.p (\n  id number NOT NULL,\n  -- was NVARCHAR(MAX)\n"
+                      "  note text DEFAULT 'VARCHAR2',\n  prix money,\n  drapeau bit(1)\n);\n",
+    }
+    for attendu, ddl in cas.items():
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'm.sql'
+            p.write_text(ddl)
+            tables, _, dial = mcdview.analyser(str(p), 'auto')
+        if dial != attendu.strip() or not tables:
+            echecs.append(f'dialect label: {dial} for the {attendu.strip()!r} case, {len(tables)} tables')
+
     # type names of several words from SQLite's documentation: sqlglot cannot
     # parse them and dropped the table; a literal saying the same is left alone
     with tempfile.TemporaryDirectory() as td:
