@@ -350,6 +350,7 @@ file's header.
 
 | Version | Date       | Changes |
 |---------|------------|---------|
+| 1.1.1   | 2026-11-30 | Add the v0.37.1 changelog entry |
 | 1.1.0   | 2026-11-30 | Add the 44-second video tour (English, with a French link) |
 | 1.0.7   | 2026-11-28 | Add the v0.37.0 changelog entry |
 | 1.0.6   | 2026-11-28 | Add the v0.36.0 changelog entry |
@@ -361,6 +362,16 @@ file's header.
 | 1.0.0   | 2026-09-01 | Initialize; add a CI section (local flags + hosted GitHub/GitLab integrations), document `--to-dico`/`--to-preview`/`--lint`/`--fail-on`, add the blog link, reconcile the tested-at-scale figure |
 
 ## Changelog
+
+### v0.37.1 — The detail panel stays within its width (2026-11-30)
+
+- A long default such as `nextval('public.customer_customer_id_seq'::regclass)`,
+  or a long table or column name, now wraps inside the detail panel. It used
+  to widen the panel's table past its edge: the type column was clipped, and a
+  column search scrolled the panel sideways, cutting the start of the table
+  name. In the examples and the local corpus, 1,494 tables now fit.
+- A 44-second video tour, in English and French, plays from GitHub Pages and
+  is linked from the top of this README.
 
 ### v0.37.0 — SQL Server clustered keys, unlogged tables, index expressions, SQLite full-text tables (2026-11-28)
 
