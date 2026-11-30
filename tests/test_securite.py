@@ -221,7 +221,8 @@ def verifier_dos_natifs(echecs):
         # line-anchored markers, an ENGINE never reached, a huge type
         ('marques de dialecte', marque_seul, '.sql',
          ' \t\n' * 300000 + 'PRAGMA' + ' \t' * 300000 + ')' + ' \t' * 300000 + 'ENGINE'
-         + ' ' * 300000 + 'CREATE TYPE ' * 50000 + 'CREATE DOMAIN "' + 'a' * 300000 + '.'),
+         + ' ' * 300000 + 'CREATE TYPE ' * 50000 + 'CREATE DOMAIN "' + 'a' * 300000 + '.'
+         + 'IDENTITY(' + ' ' * 300000 + '1,' * 100000 + ')' + ' \n' * 300000 + 'INSERT OR' + ' ' * 300000),
         ('sqlite mot géant', sqlite_seul, '.sql',
          'native\n(' + 'a' * 1000000 + ' \t\n' * 300000 + 'x'),
         ('sqlite presque', sqlite_seul, '.sql', ',a native\n' * 100000 + '(a unsigned big x' * 100000),

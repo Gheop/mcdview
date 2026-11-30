@@ -304,12 +304,12 @@ RE_BLANCS = re.compile(r'\s+')
 RE_JETON_COMMENTAIRE = re.compile(r"'|--|/\*")
 
 
-def sans_commentaires_bloc(src):
+def sans_commentaires_bloc(src, tout=False):
     """Blank every /* … */ block comment, keeping its newlines (the
     multi-line pass splits bodies by line). '…' literals and -- comments are
-    skipped so a /* inside them opens nothing. Each search starts past the
-    previous one: linear; an unclosed literal or comment ends the scan and
-    leaves the rest as is."""
+    skipped so a /* inside them opens nothing; with tout, they are blanked
+    too. Each search starts past the previous one: linear; an unclosed
+    literal or comment ends the scan and leaves the rest as is."""
     morceaux, pos, n = [], 0, len(src)
     while pos < n:
         m = RE_JETON_COMMENTAIRE.search(src, pos)
@@ -322,11 +322,15 @@ def sans_commentaires_bloc(src):
                 j = src.find("'", j + 2)
             if j == -1:
                 break
+            if tout:
+                morceaux.append((i, j + 1))
             pos = j + 1
         elif m.group() == '--':
             j = src.find('\n', i)
             if j == -1:
-                break
+                j = n
+            if tout:
+                morceaux.append((i, j))
             pos = j
         else:
             j = src.find('*/', i + 2)
@@ -882,14 +886,26 @@ TYPES_ETRANGERS = [
                          r'|longblob|year)\b|(?:enum|set)\s*\(|.*\bunsigned\b')),
 ]
 # written by several dialects: they decide only when nothing more specific shows
-RE_TYPES_PARTAGES = re.compile(r'(?:tinyint|datetime)\b')
-# line-anchored with [ \t] only: \s would cross newlines and go quadratic on
-# a run of blank lines
-RE_INSTR_ETRANGERE = re.compile(
-    r'^[ \t]*(?:(PRAGMA[ \t]+(\w+))|(GO)[ \t]*$|(/)[ \t]*$)'
-    r'|\b(WITHOUT[ \t]+ROWID)\b|\)[ \t]*(ENGINE)[ \t]*=[ \t]*(\w*)', re.I | re.M)
+RE_TYPES_PARTAGES = re.compile(r'(?:tinyint|datetime|binary|varbinary)\b')
+# SQLite functions PostgreSQL does not have, seen in a parsed DEFAULT
+RE_DEFAUT_SQLITE = re.compile(r"\b(?:datetime|strftime|julianday|unixepoch|randomblob|json_extract)\s*\(", re.I)
+# Statements PostgreSQL never accepts, scored 3 each. Line-anchored ones use
+# [ \t]: \s would cross newlines and go quadratic on a run of blank lines.
+# PostgreSQL's identity column is `AS IDENTITY (START WITH …)`, never (1,1)
+INSTRUCTIONS_ETRANGERES = [
+    ('tsql', re.compile(r"^[ \t]*GO[ \t]*$|^[ \t]*USE[ \t]+\[|^[ \t]*PRINT\b"
+                        r"|(?<![Aa][Ss] )\bIDENTITY[ \t]*\([ \t]*\d+[ \t]*,[ \t]*\d+[ \t]*\)", re.I | re.M)),
+    ('oracle', re.compile(r'^[ \t]*/[ \t]*$', re.M)),
+    ('sqlite', re.compile(r'\bWITHOUT[ \t]+ROWID\b'
+                          r'|\bINSERT[ \t]+OR[ \t]+(?:REPLACE|IGNORE|ABORT|ROLLBACK|FAIL)\b', re.I)),
+    ('mysql', re.compile(r'\bAUTO_INCREMENT\b|^[ \t]*USE[ \t]+\w+[ \t]*;', re.I | re.M)),
+]
+# PRAGMA is SQLite's, or one of these Oracle PL/SQL compiler directives
+RE_PRAGMA = re.compile(r'^[ \t]*PRAGMA[ \t]+(\w+)', re.I | re.M)
 PRAGMAS_ORACLE = {'autonomous_transaction', 'exception_init', 'serially_reusable',
                   'restrict_references', 'inline', 'udf'}
+# table ENGINE: ClickHouse's MergeTree family, Log and Memory, else MySQL's
+RE_ENGINE = re.compile(r'\)\s*ENGINE[ \t]*=[ \t]*(\w*)', re.I)
 RE_TYPE_DECLARE = re.compile(r'\bCREATE\s+(?:TYPE|DOMAIN)\s+(?:[\w"]+\.)?"?(\w+)', re.I)
 
 
@@ -911,18 +927,16 @@ def dialecte_marque(tables, apercu):
             else:
                 if RE_TYPES_PARTAGES.match(ty):
                     partages += 1
-    texte = sans_commentaires_bloc(apercu)
-    for m in RE_INSTR_ETRANGERE.finditer(texte):
-        if m.group(1):
-            score['oracle' if m.group(2).lower() in PRAGMAS_ORACLE else 'sqlite'] += 3
-        elif m.group(3):
-            score['tsql'] += 3
-        elif m.group(4):
-            score['oracle'] += 3
-        elif m.group(5):
-            score['sqlite'] += 3
-        else:
-            score['clickhouse' if 'tree' in m.group(7).lower() or m.group(7).lower() in ('log', 'memory') else 'mysql'] += 3
+            if RE_DEFAUT_SQLITE.search(c['defaut'] or ''):
+                score['sqlite'] += 1
+    texte = sans_commentaires_bloc(apercu, tout=True)
+    for d, motif in INSTRUCTIONS_ETRANGERES:
+        score[d] += 3 * sum(1 for _ in motif.finditer(texte))
+    for m in RE_PRAGMA.finditer(texte):
+        score['oracle' if m.group(1).lower() in PRAGMAS_ORACLE else 'sqlite'] += 3
+    for m in RE_ENGINE.finditer(texte):
+        moteur = m.group(1).lower()
+        score['clickhouse' if moteur.endswith('mergetree') or moteur in ('log', 'memory') else 'mysql'] += 3
     meilleur = max(score, key=score.get)  # ties: the order above
     if score[meilleur]:
         return meilleur

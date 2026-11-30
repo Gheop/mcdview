@@ -221,9 +221,13 @@ def principal():
         'tsql': 'CREATE TABLE client (\n  id UNIQUEIDENTIFIER NOT NULL,\n  nom NVARCHAR(MAX)\n);\nGO\n',
         'sqlite': 'PRAGMA foreign_keys = ON;\nCREATE TABLE note (\n  id INTEGER PRIMARY KEY,\n  txt TEXT\n);\n',
         'mysql': 'CREATE TABLE log (\n  id integer NOT NULL,\n  quand DATETIME,\n  n TINYINT\n);\n',
+        'tsql  ': 'CREATE TABLE c (\n  id INT IDENTITY(1,1) NOT NULL,\n  nom VARCHAR(50)\n);\n',
+        'sqlite ': "CREATE TABLE n (\n  id integer NOT NULL,\n  cree TEXT DEFAULT (datetime('now'))\n);\n",
         'postgresql': "CREATE DOMAIN number AS numeric(10);\n/* old schema: nom VARCHAR2(50)\n/\n*/\n"
+                      "-- keys stay unique (no INSERT OR IGNORE)\nCOMMENT ON SCHEMA public IS '\nGO\n';\n"
                       "CREATE TABLE public.p (\n  id number NOT NULL,\n  -- was NVARCHAR(MAX)\n"
-                      "  note text DEFAULT 'VARCHAR2',\n  prix money,\n  drapeau bit(1)\n);\n",
+                      "  note text DEFAULT 'VARCHAR2',\n  prix money,\n  drapeau bit(1),\n"
+                      "  n bigint GENERATED ALWAYS AS IDENTITY (START WITH 1 INCREMENT BY 1)\n);\n",
     }
     for attendu, ddl in cas.items():
         with tempfile.TemporaryDirectory() as td:
