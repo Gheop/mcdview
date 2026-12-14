@@ -347,6 +347,9 @@ document.getElementById("compte").textContent =
   D.tables.length + " tables · " + D.fks.length + " FK" +
   (D.dialecte && D.dialecte !== "postgresql" ? " · " + D.dialecte : "");
 
+function visibles() {  // the tables not faded out
+  return Object.keys(elems).filter(c => !elems[c].classList.contains("efface"));
+}
 function fksVisibles() {
   return D.fks.filter(f => ckAudit.checked || !f.audit);
 }
@@ -444,9 +447,8 @@ if (D.diff) {
   leg.classList.add("on");
   const cpt = { ajoute: 0, supprime: 0, modifie: 0 };
   D.tables.forEach(t => { if (t.diff) cpt[t.diff]++; });
-  leg.querySelector(".add").insertAdjacentHTML("beforeend", "<b>" + cpt.ajoute + "</b>");
-  leg.querySelector(".mod").insertAdjacentHTML("beforeend", "<b>" + cpt.modifie + "</b>");
-  leg.querySelector(".del").insertAdjacentHTML("beforeend", "<b>" + cpt.supprime + "</b>");
+  Object.keys(cpt).forEach(d =>
+    leg.querySelector("." + DCLS[d].slice(2)).insertAdjacentHTML("beforeend", "<b>" + cpt[d] + "</b>"));
   const MOT = "touchées";
   const btnFiltre = document.getElementById("filtreTouchees");
   btnFiltre.textContent = (cpt.ajoute + cpt.supprime + cpt.modifie) + " " + MOT;
@@ -455,7 +457,7 @@ if (D.diff) {
     btnFiltre.classList.toggle("actif", filtreTouchees);
     quitterFocus();
     focusCle = null; btnRetour.hidden = true;
-    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    effacerHash();
     Object.keys(elems).forEach(c => elems[c].classList.remove("choisie"));
     appliquerFiltreTouchees();
   });
@@ -463,19 +465,31 @@ if (D.diff) {
 Object.keys(elems).forEach(cle => {
   origines[cle] = { x: elems[cle].offsetLeft, y: elems[cle].offsetTop };
 });
-// remember dragged/rearranged positions per model (localStorage, per-viewer,
-// best-effort — wrapped so private mode or a full quota never breaks the page)
+// viewer preferences in localStorage, best-effort: private mode or a full
+// quota must never break the page. ecrireLocal(cle, null) removes the entry
+function lireLocal(cle) {
+  try { return localStorage.getItem(cle); } catch (e) { return null; }
+}
+function ecrireLocal(cle, v) {
+  try { v === null ? localStorage.removeItem(cle) : localStorage.setItem(cle, v); } catch (e) { /* ignore */ }
+}
+// a table back at a saved {x, y} spot
+function placer(cle, p) {
+  elems[cle].style.left = p.x + "px";
+  elems[cle].style.top = p.y + "px";
+}
+// remember dragged/rearranged positions per model (per viewer)
 const CLE_POS = "mcdview:pos:" + (() => {
   let h = 0; const s = Object.keys(elems).sort().join("|");
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36) + "." + Object.keys(elems).length;
 })();
 function sauverPositions() {
-  try { localStorage.setItem(CLE_POS, JSON.stringify(origines)); } catch (e) { /* ignore */ }
+  ecrireLocal(CLE_POS, JSON.stringify(origines));
 }
 (function restaurerPositions() {
   let pos = null;
-  try { pos = JSON.parse(localStorage.getItem(CLE_POS)); } catch (e) { return; }
+  try { pos = JSON.parse(lireLocal(CLE_POS)); } catch (e) { return; }
   if (!pos) return;
   // the position snapshot above forced a layout at the auto-placement spot, so
   // changing left/top here would animate (the .table left/top transition). Kill
@@ -484,11 +498,7 @@ function sauverPositions() {
   // are drawn against them mid-flight, pointing into space until the next redraw.
   plan.classList.add("instant");
   Object.keys(elems).forEach(cle => {
-    if (pos[cle] && typeof pos[cle].x === "number") {
-      origines[cle] = pos[cle];
-      elems[cle].style.left = pos[cle].x + "px";
-      elems[cle].style.top = pos[cle].y + "px";
-    }
+    if (pos[cle] && typeof pos[cle].x === "number") placer(cle, origines[cle] = pos[cle]);
   });
   plan.offsetLeft;  // flush the jump so it never animates
   plan.classList.remove("instant");
@@ -582,14 +592,23 @@ function estVifLien(f) {
          (survolCle && (f.de === survolCle || f.vers === survolCle)) ||
          (mev && mev.liens.has(f.de + " " + f.vers));
 }
+// one FK's path `d` and its cardinality markers `s` (when shown), between the
+// boxes of `boites`; a self-reference is a corner loop with no markers
+function formeLien(f, boites, vif, pourExport) {
+  if (f.de === f.vers) return { d: cheminBoucle(boites[f.de]), s: "" };
+  const p = ancres(boites[f.de], boites[f.vers]);
+  if (!cardOn) return { d: cheminLien(p), s: "" };
+  const col = parCle[f.de].cols.find(c => c.nom === f.col);
+  const mk = marqueCardin(p, !!(col && col.nn), vif, pourExport);
+  return { d: cheminLien({ ax: mk.da.x, ay: mk.da.y, bx: mk.db.x, by: mk.db.y, h: p.h }), s: mk.s };
+}
 function dessinerLiens() {
   // two markup strings in one DOM write each: normal edges under the tables
   // (#liens), highlighted ones over them (#liensVif) so a focused/hovered link
   // is never hidden behind a box
-  const visibles = Object.keys(elems).filter(c => !elems[c].classList.contains("efface"));
-  const vus = new Set(visibles);
+  const vus = new Set(visibles());
   const boites = {};
-  visibles.forEach(c => boites[c] = boite(c));
+  vus.forEach(c => boites[c] = boite(c));
   const norm = [], vif = [], clic = [];
   liensVus = [];
   fksVisibles().forEach(f => {
@@ -597,19 +616,8 @@ function dessinerLiens() {
     const estVif = estVifLien(f);
     const i = liensVus.push(f) - 1;
     const dcls = f.diff ? " " + DCLS[f.diff] : "";
-    let d, extra = "";
-    if (f.de === f.vers) {
-      d = cheminBoucle(boites[f.de]);  // self-reference: a corner loop, no markers
-    } else if (cardOn) {
-      const p = ancres(boites[f.de], boites[f.vers]);
-      const col = parCle[f.de].cols.find(c => c.nom === f.col);
-      const mk = marqueCardin(p, !!(col && col.nn), estVif, false);
-      d = cheminLien({ ax: mk.da.x, ay: mk.da.y, bx: mk.db.x, by: mk.db.y, h: p.h });
-      extra = mk.s;
-    } else {
-      d = trace(f, boites);
-    }
-    (estVif ? vif : norm).push(`<path data-fk="${i}" class="lien${estVif ? " vif" : ""}${dcls}" d="${d}"/>` + extra);
+    const { d, s } = formeLien(f, boites, estVif, false);
+    (estVif ? vif : norm).push(`<path data-fk="${i}" class="lien${estVif ? " vif" : ""}${dcls}" d="${d}"/>` + s);
     clic.push(`<path data-fk="${i}" d="${d}"/>`);  // a fat transparent hit path per link
   });
   svg.innerHTML = norm.join("");
@@ -759,8 +767,7 @@ miniCanvas.addEventListener("click", e => {
   x = vp.clientWidth / 2 - mx * k; y = vp.clientHeight / 2 - my * k;
   rendre();
 });
-function cadrer(cles) {
-  miniCouche = null;  // framing follows a layout change (isolate, overview, fonts settled)
+function etendue(cles) {  // the box around these tables, in plan coordinates
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   cles.forEach(c => {
     const e = elems[c];
@@ -768,6 +775,11 @@ function cadrer(cles) {
     x1 = Math.max(x1, e.offsetLeft + e.offsetWidth);
     y1 = Math.max(y1, e.offsetTop + e.offsetHeight);
   });
+  return { x0, y0, x1, y1 };
+}
+function cadrer(cles) {
+  miniCouche = null;  // framing follows a layout change (isolate, overview, fonts settled)
+  const { x0, y0, x1, y1 } = etendue(cles);
   const marge = 60;
   // the toolbar floats over the top of the viewport and wraps to two lines on
   // narrower screens: frame below it, or the top tables sit under its buttons
@@ -809,20 +821,21 @@ function annulerDispo() {
   const snap = histoireDispo.pop();
   Object.keys(snap).forEach(c => {
     const e = elems[c];
-    if (!e) return;
-    e.style.left = snap[c].x + "px";
-    e.style.top = snap[c].y + "px";
-    origines[c] = { x: snap[c].x, y: snap[c].y };
+    if (e) placer(c, origines[c] = { x: snap[c].x, y: snap[c].y });
   });
   sauverPositions();
-  // let the boxes glide back over the CSS transition, links following each frame
+  suivreLiens(() => cadrer(visibles()));
+  majBoutonAnnuler();
+}
+// the boxes glide over the .35s CSS transition: redraw the links every frame
+// so they follow instead of snapping at the end, then run `fin`
+function suivreLiens(fin) {
   const t0 = performance.now();
   (function suivre() {
     dessinerLiens();
     if (performance.now() - t0 < 380) requestAnimationFrame(suivre);
-    else cadrer(Object.keys(elems).filter(c => !elems[c].classList.contains("efface")));
+    else fin();
   })();
-  majBoutonAnnuler();
 }
 btnAnnuler.addEventListener("click", annulerDispo);
 function liensAuProchainRendu(cle) {
@@ -934,9 +947,7 @@ function finIntro() {  // stop the intro; leave the panel wherever it now is
   // collapsed with no intro: replaying the open-then-close on every reload is
   // exactly what annoys in an iframe/time-lapse.
   reduirePanneau(true);
-  let pref = null;
-  try { pref = localStorage.getItem("mcdview:panneau"); } catch (e) { /* ignore */ }
-  if (pref === "reduit") return;  // remembered collapsed: skip the intro
+  if (lireLocal("mcdview:panneau") === "reduit") return;  // remembered collapsed: skip the intro
   if (location.hash) return;
   document.body.classList.add("intro-panneau");          // shown open on first paint
   introTimer = setTimeout(() => {
@@ -956,7 +967,7 @@ btnToggle.addEventListener("click", () => {
   reduirePanneau(!panneauReduit, true);
   // remember the choice across loads (global, like the theme) so a page reopened
   // in an iframe/time-lapse does not replay the open-then-close intro every time
-  try { localStorage.setItem("mcdview:panneau", panneauReduit ? "reduit" : "ouvert"); } catch (e) { /* ignore */ }
+  ecrireLocal("mcdview:panneau", panneauReduit ? "reduit" : "ouvert");
 });
 
 // --- DBeaver-like focus mode: the table in the center, its neighbours in a star ---
@@ -971,12 +982,16 @@ const marquees = new Set();   // overview: tables Ctrl+clicked, to focus togethe
 const LIMITE_ANNEAUX = 120;
 const DEGRE_MAX = 3;
 const blocDegres = document.getElementById("degres");
-function distances(depart, degre) {  // BFS over the visible FKs, both directions
+function adjacence() {  // table -> its neighbours over the visible FKs, both directions
   const adj = {};
   fksVisibles().forEach(f => {
     (adj[f.de] = adj[f.de] || []).push(f.vers);
     (adj[f.vers] = adj[f.vers] || []).push(f.de);
   });
+  return adj;
+}
+function distances(depart, degre) {  // BFS over the visible FKs, both directions
+  const adj = adjacence();
   const dist = new Map(depart.map(c => [c, 0]));
   const origine = new Map(depart.map(c => [c, c]));  // the root that reached it first
   let front = depart;
@@ -1085,11 +1100,7 @@ function grappe(racine, membres, dist, adj) {  // positions around (0, 0)
   return P;
 }
 function anneaux(dist) {
-  const adj = {};
-  fksVisibles().forEach(f => {
-    (adj[f.de] = adj[f.de] || []).push(f.vers);
-    (adj[f.vers] = adj[f.vers] || []).push(f.de);
-  });
+  const adj = adjacence();
   const groupes = racines.map(r => [...dist.keys()].filter(c => dist.origine.get(c) === r));
   const plans = racines.map((r, i) => grappe(r, groupes[i], dist, adj));
   const boites = plans.map((P, i) => {  // cluster extent around its root
@@ -1201,15 +1212,20 @@ function focaliser(cle) {
   if (simple) etoile(cle, gardees.slice(1));
   else if (enAnneaux) anneaux(dist);
   else {
-    garde.forEach(c => {
-      elems[c].style.left = origines[c].x + "px";
-      elems[c].style.top = origines[c].y + "px";
-    });
+    garde.forEach(c => placer(c, origines[c]));
     montrerIndice(garde.size + " " + TXT.tropPourAnneaux);
   }
   detailler(cle);
-  setTimeout(() => { dessinerLiens(); cadrer(gardees); }, 380);
+  recadrerApres(() => gardees);
+}
+// once the boxes have moved (.35s transition), redraw the links and frame the
+// tables `cles()` names then; the stale links are dropped meanwhile
+function recadrerApres(cles) {
+  setTimeout(() => { dessinerLiens(); cadrer(cles()); }, 380);
   svg.innerHTML = "";
+}
+function effacerHash() {
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
 }
 function quitterFocus() {  // the overview drops the focus roots, degree and marks
   racines = []; gardees = []; degreFocus = 1;
@@ -1225,32 +1241,27 @@ function vueGenerale() {
   filtreTouchees = false;  // overview always shows everything
   const bf = document.getElementById("filtreTouchees");
   if (bf) bf.classList.remove("actif");
-  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  effacerHash();
   btnRetour.hidden = true;
   // strip the columns re-injected during isolation, back to cheap header-only nodes
   if (enrichis.size) { enrichis.forEach(c => elems[c].innerHTML = htmlNoeud(c, false)); enrichis.clear(); }
   Object.keys(elems).forEach(c => {
     elems[c].classList.remove("efface", "choisie");
-    elems[c].style.left = origines[c].x + "px";
-    elems[c].style.top = origines[c].y + "px";
+    placer(c, origines[c]);
   });
-  setTimeout(() => { dessinerLiens(); cadrer(Object.keys(elems)); }, 380);
-  svg.innerHTML = "";
+  recadrerApres(() => Object.keys(elems));
 }
 // diff filter: hide (or reveal) the unchanged tables and frame what remains,
 // resetting positions so it reads as an overview of the touched tables
 function appliquerFiltreTouchees() {
   const cibles = [];
   D.tables.forEach(t => {
-    const cle = t.schema + "." + t.nom, e = elems[cle];
-    e.style.left = origines[cle].x + "px";
-    e.style.top = origines[cle].y + "px";
-    const montre = !filtreTouchees || !!t.diff;
-    e.classList.toggle("efface", !montre);
+    const cle = t.schema + "." + t.nom, montre = !filtreTouchees || !!t.diff;
+    placer(cle, origines[cle]);
+    elems[cle].classList.toggle("efface", !montre);
     if (montre) cibles.push(cle);
   });
-  setTimeout(() => { dessinerLiens(); cadrer(cibles.length ? cibles : Object.keys(elems)); }, 380);
-  svg.innerHTML = "";
+  recadrerApres(() => cibles.length ? cibles : Object.keys(elems));
 }
 btnRetour.addEventListener("click", vueGenerale);
 const champRecherche = document.getElementById("cherche");
@@ -1272,15 +1283,11 @@ const btnSchema = document.getElementById("btnSchema");
 function montrerSchemas(v, retenir) {
   document.body.classList.toggle("avec-schema", v);
   btnSchema.classList.toggle("actif", v);
-  if (retenir) {
-    try { v ? localStorage.setItem("mcdview:schema", "1") : localStorage.removeItem("mcdview:schema"); }
-    catch (e) { /* ignore */ }
-  }
+  if (retenir) ecrireLocal("mcdview:schema", v ? "1" : null);
 }
 (function initSchemas() {
-  let v = new URLSearchParams(location.search).get("schema") === "show";
-  if (!v) { try { v = localStorage.getItem("mcdview:schema") === "1"; } catch (e) { /* ignore */ } }
-  if (v) montrerSchemas(true, false);
+  if (new URLSearchParams(location.search).get("schema") === "show" ||
+      lireLocal("mcdview:schema") === "1") montrerSchemas(true, false);
 })();
 btnSchema.addEventListener("click", () => {
   montrerSchemas(!document.body.classList.contains("avec-schema"), true);
@@ -1296,8 +1303,7 @@ const btnTheme = document.getElementById("theme");
   // a ?theme= deep-link wins over the remembered choice (see view deep-links)
   const t = new URLSearchParams(location.search).get("theme");
   if (t === "light" || t === "dark") { document.documentElement.dataset.theme = t; return; }
-  let choix = null;
-  try { choix = localStorage.getItem("mcdview:theme"); } catch (e) { /* ignore */ }
+  const choix = lireLocal("mcdview:theme");
   if (choix === "light" || choix === "dark") document.documentElement.dataset.theme = choix;
 })();
 btnTheme.addEventListener("click", () => {
@@ -1310,10 +1316,7 @@ btnTheme.addEventListener("click", () => {
   while (rendu(suivant) === rendu(actuel));  // never a step that looks identical
   if (suivant) document.documentElement.dataset.theme = suivant;
   else delete document.documentElement.dataset.theme;
-  try {
-    if (suivant) localStorage.setItem("mcdview:theme", suivant);
-    else localStorage.removeItem("mcdview:theme");
-  } catch (e) { /* ignore */ }
+  ecrireLocal("mcdview:theme", suivant || null);
 });
 vp.addEventListener("dblclick", () => { vueGenerale(); cadrer(Object.keys(elems)); });
 
@@ -1327,8 +1330,7 @@ if (D.tables.length > REORG_MAX) {
   btnReorg.title = "trop de tables pour réorganiser (" + D.tables.length + ")";
 }
 function reorganiser() {
-  const cles = Object.keys(elems).filter(c => !elems[c].classList.contains("efface"));
-  const n = cles.length;
+  const cles = visibles(), n = cles.length;
   if (n < 2 || n > REORG_MAX) return;
   if (!focusCle) pousserDispo(instantaneDispo());  // keep the pre-rearrange layout for undo
   btnReorg.disabled = true;
@@ -1417,21 +1419,14 @@ function reorganiser() {
     if (!focusCle) origines[c] = { x: e.offsetLeft, y: e.offsetTop };
   });
   if (!focusCle) sauverPositions();
-  // the tables glide to their new spot over the .35s CSS transition; redraw
-  // the links every frame so they follow instead of snapping at the end
-  const t0 = performance.now();
-  (function suivre() {
-    dessinerLiens();
-    if (performance.now() - t0 < 380) requestAnimationFrame(suivre);
-    else { cadrer(cles); btnReorg.disabled = D.tables.length > REORG_MAX; }
-  })();
+  suivreLiens(() => { cadrer(cles); btnReorg.disabled = D.tables.length > REORG_MAX; });
 }
 btnReorg.addEventListener("click", reorganiser);
 
 // --- export the visible diagram as a portable SVG (native shapes + text, no
 // dependency; the page is the user's own file, so a blob download works) ---
 function exporterSVG() {
-  const pad = 24, vis = Object.keys(elems).filter(c => !elems[c].classList.contains("efface"));
+  const pad = 24, vis = visibles();
   if (!vis.length) return;
   // The export always draws every column, but a zoomed-out (compact) page
   // collapses each node to its header, which would size the boxes and anchor the
@@ -1446,38 +1441,22 @@ function exporterSVG() {
   }
 }
 function exporterSVGImpl(pad, vis) {
-  let bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
-  vis.forEach(c => {
-    const e = elems[c];
-    bx0 = Math.min(bx0, e.offsetLeft); by0 = Math.min(by0, e.offsetTop);
-    bx1 = Math.max(bx1, e.offsetLeft + e.offsetWidth);
-    by1 = Math.max(by1, e.offsetTop + e.offsetHeight);
-  });
+  const { x0: bx0, y0: by0, x1: bx1, y1: by1 } = etendue(vis);
   const W = Math.round(bx1 - bx0 + 2 * pad), H = Math.round(by1 - by0 + 2 * pad);
   const ox = pad - bx0, oy = pad - by0, visSet = new Set(vis), p = [];
   p.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" ` +
     `viewBox="0 0 ${W} ${H}" font-family="ui-sans-serif,system-ui,sans-serif">`);
   p.push(`<rect width="${W}" height="${H}" fill="#f4f4f6"/>`);
   // same edge anchoring as the page, offset into the export's coordinate space
-  const boiteDec = cle => {
-    const e = elems[cle];
-    return { l: e.offsetLeft + ox, t: e.offsetTop + oy, w: e.offsetWidth, h: e.offsetHeight,
-             cx: e.offsetLeft + e.offsetWidth / 2 + ox, cy: e.offsetTop + e.offsetHeight / 2 + oy };
-  };
-  fksVisibles().forEach(f => {
+  const boites = {};
+  vis.forEach(c => {
+    const b = boite(c);
+    boites[c] = { l: b.l + ox, t: b.t + oy, w: b.w, h: b.h, cx: b.cx + ox, cy: b.cy + oy };
+  });
+  fksVisibles().forEach(f => {  // the cardinality markers are baked in too
     if (!visSet.has(f.de) || !visSet.has(f.vers)) return;
-    const a = boiteDec(f.de);
-    if (f.de === f.vers) {
-      p.push(`<path d="${cheminBoucle(a)}" fill="none" stroke="#9aa3ad" stroke-width="1.2"/>`);
-    } else if (cardOn) {  // bake the cardinality markers into the export too
-      const pa = ancres(a, boiteDec(f.vers));
-      const col = parCle[f.de].cols.find(c => c.nom === f.col);
-      const mk = marqueCardin(pa, !!(col && col.nn), false, true);
-      p.push(`<path d="${cheminLien({ ax: mk.da.x, ay: mk.da.y, bx: mk.db.x, by: mk.db.y, h: pa.h })}" ` +
-             `fill="none" stroke="#9aa3ad" stroke-width="1.2"/>` + mk.s);
-    } else {
-      p.push(`<path d="${cheminLien(ancres(a, boiteDec(f.vers)))}" fill="none" stroke="#9aa3ad" stroke-width="1.2"/>`);
-    }
+    const { d, s } = formeLien(f, boites, false, true);
+    p.push(`<path d="${d}" fill="none" stroke="#9aa3ad" stroke-width="1.2"/>` + s);
   });
   vis.forEach(c => {
     const e = elems[c], t = parCle[c], w = e.offsetWidth;
@@ -1497,11 +1476,7 @@ function exporterSVGImpl(pad, vis) {
     p.push(`</g>`);
   });
   p.push(`</svg>`);
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([p.join("")], { type: "image/svg+xml" }));
-  a.download = (document.title.replace(/[^\w.-]+/g, "_") || "mcdview") + ".svg";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  telecharger(nomFichier("svg"), p.join(""), "image/svg+xml");
 }
 document.getElementById("exportSvg").addEventListener("click", exporterSVG);
 
@@ -1660,13 +1635,23 @@ function montrerFkManquantes() {
 document.getElementById("btnFkManq").addEventListener("click", montrerFkManquantes);
 
 // --- detail panel ---
+function brancherLiensTables() {  // the table names of the panel isolate their table
+  panneau.querySelectorAll("a[data-cible]").forEach(a =>
+    a.addEventListener("click", () => isoler(a.dataset.cible)));
+}
+function boutonCopie(id, texte) {  // a panel button copying texte() to the clipboard
+  const b = document.getElementById(id);
+  if (b) b.addEventListener("click", () => {
+    if (navigator.clipboard) navigator.clipboard.writeText(texte());
+    b.textContent = TXT.copie;
+  });
+}
 function lienTable(cle) {
   return `<a data-cible="${ech(cle)}">${ech(cle.split(".")[1])}</a>`;
 }
 function detailler(cle) {
   const t = parCle[cle];
-  const sortants = fksVisibles().filter(f => f.de === cle);
-  const entrants = fksVisibles().filter(f => f.vers === cle);
+  const sortants = fkSortantes(cle), entrants = fkEntrantes(cle);
   const fkDe = {};
   sortants.forEach(f => { fkDe[f.col] = f.vers; });
   panneau.innerHTML =
@@ -1697,15 +1682,10 @@ function detailler(cle) {
     (entrants.length
       ? entrants.map(f => `${lienTable(f.de)} <span class="ty">(${f.col})</span>`).join("<br>")
       : "<span class='ty'>aucune table</span>");
-  panneau.querySelectorAll("a[data-cible]").forEach(a =>
-    a.addEventListener("click", () => isoler(a.dataset.cible)));
+  brancherLiensTables();
   panneau.querySelectorAll("button[data-impact]").forEach(b =>
     b.addEventListener("click", () => montrerImpact(cle, b.dataset.impact === "amont")));
-  const bd = document.getElementById("copierDdl");
-  if (bd) bd.addEventListener("click", () => {
-    if (navigator.clipboard) navigator.clipboard.writeText(ddlDeTable(cle));
-    bd.textContent = TXT.copie;
-  });
+  boutonCopie("copierDdl", () => ddlDeTable(cle));
   if (colonneCible) {  // a column search: highlight and reveal its row
     const rang = panneau.querySelector(`tr[data-col="${(window.CSS && CSS.escape ? CSS.escape(colonneCible) : colonneCible)}"]`);
     if (rang) { rang.classList.add("cible"); rang.scrollIntoView({ block: "center" }); }
@@ -1756,8 +1736,7 @@ function detaillerLien(f) {
     `<h4>${ech(TXT.colPorteuse)}</h4>` +
     `<div class="ixrow"><span class="ty">${ech(deNom)}.${ech(f.col || "?")} : ` +
       `${ech((col && col.type) || "?")}</span></div>`;
-  panneau.querySelectorAll("a[data-cible]").forEach(a =>
-    a.addEventListener("click", () => isoler(a.dataset.cible)));
+  brancherLiensTables();
 }
 
 // --- search ---
@@ -1856,11 +1835,7 @@ function afficherEncartJointure(a, b, chemin) {
     `<div class="schema">${ech(nomCourt(a))} → ${ech(nomCourt(b))}</div>` +
     `<div class="encart">${corps}</div>`;
   reduirePanneau(false);
-  const cp = document.getElementById("copierSql");
-  if (cp && chemin) cp.addEventListener("click", () => {
-    if (navigator.clipboard) navigator.clipboard.writeText(sqlDuChemin(chemin));
-    cp.textContent = TXT.copie;
-  });
+  if (chemin) boutonCopie("copierSql", () => sqlDuChemin(chemin));
 }
 function choisirJointure(cle) {
   if (!jointure.premier) {
@@ -1897,11 +1872,10 @@ function poserMev(cles, liens) {
 function reinitVue() {
   quitterFocus();
   focusCle = null; btnRetour.hidden = true;
-  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  effacerHash();
   Object.keys(elems).forEach(c => {
     elems[c].classList.remove("efface", "choisie");
-    elems[c].style.left = origines[c].x + "px";
-    elems[c].style.top = origines[c].y + "px";
+    placer(c, origines[c]);
   });
 }
 // leaving focus/overview or pressing Escape drops any active graph mode
