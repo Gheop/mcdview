@@ -17,34 +17,18 @@ exactly on its saved position.
 
 Skips cleanly when no Chrome binary is available (e.g. a runner without one)."""
 import json
-import re
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from chrome import RACINE, chrome_binaire, generer, titre
 
-RACINE = Path(__file__).resolve().parent.parent
 DELTA_X, DELTA_Y = 400, 250  # how far the seeded positions sit from placement
 
 
-def chrome_binaire():
-    for nom in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome'):
-        if shutil.which(nom):
-            return nom
-    return None
-
-
 def titre_apres_chargement(binaire, profil, chemin_html):
-    """Load the page in headless Chrome and return its <title> once the inline
-    script has rewritten it (virtual time lets the load handler run)."""
-    sortie = subprocess.run(
-        [binaire, '--headless=new', '--disable-gpu', '--no-sandbox',
-         f'--user-data-dir={profil}', '--window-size=1600,900',
-         '--virtual-time-budget=3000', '--dump-dom', f'file://{chemin_html}'],
-        capture_output=True, text=True, timeout=60).stdout
-    m = re.search(r'<title>(.*?)</title>', sortie, re.S)
-    return m.group(1) if m else ''
+    """The page <title> once the inline script has rewritten it, in a
+    profile shared between loads (its localStorage carries the positions)."""
+    return titre(binaire, f'file://{chemin_html}', 3000, f'--user-data-dir={profil}')
 
 
 def page_avec_script(html_source, script, chemin):
@@ -52,17 +36,12 @@ def page_avec_script(html_source, script, chemin):
 
 
 def principal():
-    binaire = chrome_binaire()
-    if not binaire:
-        print('test_positions : skipped (no Chrome binary found)')
-        return 0
+    binaire = chrome_binaire('test_positions')
 
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         page = td / 'chinook.html'
-        subprocess.run(
-            [str(RACINE / 'mcdview.py'), str(RACINE / 'exemples' / 'chinook.sql'),
-             '-o', str(page), '--titre', 'Chinook'], check=True, capture_output=True)
+        generer(RACINE / 'exemples' / 'chinook.sql', page, '--titre', 'Chinook')
         source = page.read_text()
         profil = td / 'profil'
 
@@ -87,12 +66,12 @@ def principal():
             "return [c,elems[c].offsetLeft-origines[c].x,elems[c].offsetTop-origines[c].y];});"
             "document.title='DELTAS'+JSON.stringify(d);"
             "});</script>", check)
-        titre = titre_apres_chargement(binaire, str(profil), str(check))
-        if not titre.startswith('DELTAS'):
-            print(f'test_positions : FAIL — no measurement (title={titre!r})')
+        lu = titre_apres_chargement(binaire, str(profil), str(check))
+        if not lu.startswith('DELTAS'):
+            print(f'test_positions : FAIL — no measurement (title={lu!r})')
             return 1
 
-        deltas = json.loads(titre[len('DELTAS'):])
+        deltas = json.loads(lu[len('DELTAS'):])
         deviants = [(c, dx, dy) for c, dx, dy in deltas if dx or dy]
         if deviants:
             print('test_positions : FAIL — boxes not on their saved positions '

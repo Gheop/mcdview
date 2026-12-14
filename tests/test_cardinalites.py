@@ -7,15 +7,11 @@ pressed; markers appear after it; isolating a table draws the vif (blue) markers
 plus the short cardinality labels on its links.
 
 Skips cleanly when no Chrome binary is available."""
-import json
-import re
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from chrome import RACINE, chrome_binaire, generer, injecter, mesure
 
-RACINE = Path(__file__).resolve().parent.parent
 
 SONDE = r"""
 <script>
@@ -45,34 +41,16 @@ window.addEventListener('load', function () {
 """
 
 
-def chrome_binaire():
-    for nom in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome'):
-        if shutil.which(nom):
-            return nom
-    return None
-
-
 def principal():
-    binaire = chrome_binaire()
-    if not binaire:
-        print('test_cardinalites : skipped (no Chrome binary found)')
-        return 0
+    binaire = chrome_binaire('test_cardinalites')
     with tempfile.TemporaryDirectory() as td:
         page = Path(td) / 'chinook.html'
-        subprocess.run(
-            [str(RACINE / 'mcdview.py'), str(RACINE / 'exemples' / 'chinook.sql'),
-             '-o', str(page), '--titre', 'Chinook'], check=True, capture_output=True)
-        page.write_text(page.read_text().replace('</body>', SONDE + '</body>'))
-        out = subprocess.run(
-            [binaire, '--headless=new', '--disable-gpu', '--no-sandbox',
-             '--window-size=1600,900', '--virtual-time-budget=4000',
-             '--dump-dom', f'file://{page}'],
-            capture_output=True, text=True, timeout=60).stdout
-        m = re.search(r'<title>(.*?)</title>', out, re.S)
-        if not m or not m.group(1).startswith('{'):
-            print(f'test_cardinalites : FAIL — no measurement (title={m.group(1) if m else None!r})')
+        generer(RACINE / 'exemples' / 'chinook.sql', page, '--titre', 'Chinook')
+        injecter(page, SONDE)
+        r, titre_page = mesure(binaire, f'file://{page}', 4000)
+        if r is None:
+            print(f'test_cardinalites : FAIL — no measurement (title={titre_page!r})')
             return 1
-        r = json.loads(m.group(1))
         echecs = []
         if r['err'] != 'none':
             echecs.append(f"JS error: {r['err']}")

@@ -14,15 +14,11 @@ light system, a dark system (--blink-settings=preferredColorScheme), and the
   without light-dark() would apply them.
 
 Skips cleanly when no Chrome binary is available."""
-import json
-import re
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from chrome import chrome_binaire, generer, injecter, mesure
 
-RACINE = Path(__file__).resolve().parent.parent
 
 SONDE = r"""
 <script>
@@ -52,40 +48,21 @@ CLAIR = {'fond': 'rgb(244, 244, 246)', 'tampon': 'rgb(192, 38, 27)', 'cadre': '#
 SOMBRE = {'fond': 'rgb(30, 33, 38)', 'tampon': 'rgb(229, 103, 92)', 'cadre': '#4aa8e8'}
 
 
-def chrome_binaire():
-    for nom in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome'):
-        if shutil.which(nom):
-            return nom
-    return None
-
-
 def mesurer(binaire, page, requete='', sombre=False):
     options = ['--blink-settings=preferredColorScheme=0'] if sombre else []
-    sortie = subprocess.run(
-        [binaire, '--headless=new', '--disable-gpu', '--no-sandbox', *options,
-         '--window-size=1600,900', '--virtual-time-budget=6000',
-         '--dump-dom', f'file://{page}{requete}'],
-        capture_output=True, text=True, timeout=60).stdout
-    mt = re.search(r'<title>(.*?)</title>', sortie, re.S)
-    if not mt or not mt.group(1).startswith('{'):
-        return None
-    return json.loads(mt.group(1))
+    return mesure(binaire, f'file://{page}{requete}', 6000, *options)[0]
 
 
 def principal():
-    binaire = chrome_binaire()
-    if not binaire:
-        print('test_theme : skipped (no Chrome binary found)')
-        return 0
+    binaire = chrome_binaire('test_theme')
     ddl = '\n'.join(f'CREATE TABLE t{i} (\n  id integer PRIMARY KEY,\n'
                     f'  p_id integer REFERENCES t{max(i - 1, 0)} (id)\n);' for i in range(30))
     with tempfile.TemporaryDirectory() as td:
         sql, page = Path(td) / 'trente.sql', Path(td) / 'trente.html'
         sql.write_text(ddl)
-        subprocess.run([str(RACINE / 'mcdview.py'), str(sql), '-o', str(page)],
-                       check=True, capture_output=True)
-        html = page.read_text().replace('</body>', SONDE + '</body>')
-        page.write_text(html)
+        generer(sql, page)
+        injecter(page, SONDE)
+        html = page.read_text()
         # a browser without light-dark() takes the @supports fallback: force
         # its condition true, so its palettes override the light-dark() ones
         # as they would there

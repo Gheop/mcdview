@@ -14,31 +14,11 @@ real headless render:
 
 Skips cleanly when no Chrome binary is available."""
 import json
-import re
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from chrome import RACINE, chrome_binaire, generer, injecter, titre
 
-RACINE = Path(__file__).resolve().parent.parent
-
-
-def chrome_binaire():
-    for nom in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome'):
-        if shutil.which(nom):
-            return nom
-    return None
-
-
-def titre(binaire, chemin_html):
-    sortie = subprocess.run(
-        [binaire, '--headless=new', '--disable-gpu', '--no-sandbox',
-         '--window-size=1600,900', '--virtual-time-budget=6000',
-         '--dump-dom', f'file://{chemin_html}'],
-        capture_output=True, text=True, timeout=60).stdout
-    m = re.search(r'<title>(.*?)</title>', sortie, re.S)
-    return m.group(1) if m else ''
 
 
 # runs in the page: check edge anchoring in the overview, then isolate the table
@@ -102,17 +82,12 @@ window.addEventListener('load', function () {
 
 
 def principal():
-    binaire = chrome_binaire()
-    if not binaire:
-        print('test_liens : skipped (no Chrome binary found)')
-        return 0
+    binaire = chrome_binaire('test_liens')
     with tempfile.TemporaryDirectory() as td:
         page = Path(td) / 'chinook.html'
-        subprocess.run(
-            [str(RACINE / 'mcdview.py'), str(RACINE / 'exemples' / 'chinook.sql'),
-             '-o', str(page), '--titre', 'Chinook'], check=True, capture_output=True)
-        page.write_text(page.read_text().replace('</body>', SONDE + '</body>'))
-        t = titre(binaire, str(page))
+        generer(RACINE / 'exemples' / 'chinook.sql', page, '--titre', 'Chinook')
+        injecter(page, SONDE)
+        t = titre(binaire, f'file://{page}', 6000)
         if not t.startswith('{'):
             print(f'test_liens : FAIL — no measurement (title={t!r})')
             return 1

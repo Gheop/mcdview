@@ -12,15 +12,11 @@ cutting the start of the title ("ustomer"). In a real headless render:
     with the matched row highlighted.
 
 Skips cleanly when no Chrome binary is available."""
-import json
-import re
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from chrome import RACINE, chrome_binaire, generer, injecter, mesure
 
-RACINE = Path(__file__).resolve().parent.parent
 
 LONG = 'virtual_registries_packages_maven_cache_remote_entry_states'
 SQL_LONG = f"""
@@ -65,34 +61,16 @@ window.addEventListener('load', function () {
 """
 
 
-def chrome_binaire():
-    for nom in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome'):
-        if shutil.which(nom):
-            return nom
-    return None
-
-
 def mesurer(binaire, source, td, nom, sonde):
     page = Path(td) / f'{nom}.html'
-    subprocess.run([str(RACINE / 'mcdview.py'), str(source), '-o', str(page), '--titre', nom],
-                   check=True, capture_output=True)
-    page.write_text(page.read_text().replace('</body>', sonde + '</body>'))
-    sortie = subprocess.run(
-        [binaire, '--headless=new', '--disable-gpu', '--no-sandbox',
-         '--window-size=1600,900', '--virtual-time-budget=8000',
-         '--dump-dom', f'file://{page}'],
-        capture_output=True, text=True, timeout=60).stdout
-    mt = re.search(r'<title>(.*?)</title>', sortie, re.S)
-    if not mt or not mt.group(1).startswith('{'):
-        return None, f'no measurement (title={mt and mt.group(1)!r})'
-    return json.loads(mt.group(1)), None
+    generer(source, page, '--titre', nom)
+    injecter(page, sonde)
+    r, titre_page = mesure(binaire, f'file://{page}', 8000)
+    return r, (None if r else f'no measurement (title={titre_page!r})')
 
 
 def principal():
-    binaire = chrome_binaire()
-    if not binaire:
-        print('test_largeur_panneau : skipped (no Chrome binary found)')
-        return 0
+    binaire = chrome_binaire('test_largeur_panneau')
     echecs = []
     with tempfile.TemporaryDirectory() as td:
         r, err = mesurer(binaire, RACINE / 'exemples' / 'pagila.sql', td, 'pagila', SONDE)

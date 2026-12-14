@@ -10,15 +10,11 @@ hit-testing are exercised the way a user's click is. Checks:
   - a 1:1 link (profile.user_id is UNIQUE) reads as "un-à-un".
 
 Skips cleanly when no Chrome binary is available."""
-import json
-import re
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from chrome import chrome_binaire, generer, injecter, mesure
 
-RACINE = Path(__file__).resolve().parent.parent
 
 # English identifiers on purpose: test fixtures are public on GitHub. A UNIQUE FK
 # column (profile.user_id) exercises the 1:1 detection; the actions exercise the
@@ -73,35 +69,19 @@ window.addEventListener("load", function () {
 """
 
 
-def chrome_binaire():
-    for nom in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome'):
-        if shutil.which(nom):
-            return nom
-    return None
-
-
 def principal():
-    binaire = chrome_binaire()
-    if not binaire:
-        print('test_lien_detail : skipped (no Chrome binary found)')
-        return 0
+    binaire = chrome_binaire('test_lien_detail')
     with tempfile.TemporaryDirectory() as td:
         sql = Path(td) / 'm.sql'
         sql.write_text(FIXTURE)
         page = Path(td) / 'm.html'
-        subprocess.run([str(RACINE / 'mcdview.py'), str(sql), '-o', str(page),
-                        '--titre', 'Liens'], check=True, capture_output=True)
-        page.write_text(page.read_text().replace('</body>', SONDE + '</body>'))
-        sortie = subprocess.run(
-            [binaire, '--headless=new', '--disable-gpu', '--no-sandbox',
-             '--window-size=1600,900', '--virtual-time-budget=6000',
-             '--dump-dom', f'file://{page}'],
-            capture_output=True, text=True, timeout=60).stdout
-        mt = re.search(r'<title>(.*?)</title>', sortie, re.S)
-        if not mt or not mt.group(1).startswith('{'):
-            print(f'test_lien_detail : FAIL — no measurement (title={mt and mt.group(1)!r})')
+        generer(sql, page,
+                        '--titre', 'Liens')
+        injecter(page, SONDE)
+        r, titre_page = mesure(binaire, f'file://{page}', 6000)
+        if r is None:
+            print(f'test_lien_detail : FAIL — no measurement (title={titre_page!r})')
             return 1
-        r = json.loads(mt.group(1))
         echecs = []
         if r['err'] != 'none':
             echecs.append(f"JS error: {r['err']}")

@@ -11,15 +11,11 @@ In a real headless render on Chinook, through the real mouseover listener:
 - leaving the plan clears every highlight.
 
 Skips cleanly when no Chrome binary is available."""
-import json
-import re
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from chrome import RACINE, chrome_binaire, generer, injecter, mesure
 
-RACINE = Path(__file__).resolve().parent.parent
 
 SONDE = r"""
 <script>
@@ -63,33 +59,16 @@ ATTENDU = {
 }
 
 
-def chrome_binaire():
-    for nom in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome'):
-        if shutil.which(nom):
-            return nom
-    return None
-
-
 def principal():
-    binaire = chrome_binaire()
-    if not binaire:
-        print('test_colonnes : skipped (no Chrome binary found)')
-        return 0
+    binaire = chrome_binaire('test_colonnes')
     with tempfile.TemporaryDirectory() as td:
         page = Path(td) / 'chinook.html'
-        subprocess.run([str(RACINE / 'mcdview.py'), str(RACINE / 'exemples' / 'chinook.sql'),
-                        '-o', str(page), '--titre', 'Chinook'], check=True, capture_output=True)
-        page.write_text(page.read_text().replace('</body>', SONDE + '</body>'))
-        sortie = subprocess.run(
-            [binaire, '--headless=new', '--disable-gpu', '--no-sandbox',
-             '--window-size=1600,900', '--virtual-time-budget=6000',
-             '--dump-dom', f'file://{page}'],
-            capture_output=True, text=True, timeout=60).stdout
-        mt = re.search(r'<title>(.*?)</title>', sortie, re.S)
-        if not mt or not mt.group(1).startswith('{'):
-            print(f'test_colonnes : FAIL — no measurement (title={mt and mt.group(1)!r})')
+        generer(RACINE / 'exemples' / 'chinook.sql', page, '--titre', 'Chinook')
+        injecter(page, SONDE)
+        r, titre_page = mesure(binaire, f'file://{page}', 6000)
+        if r is None:
+            print(f'test_colonnes : FAIL — no measurement (title={titre_page!r})')
             return 1
-        r = json.loads(mt.group(1))
         echecs = [f"JS error: {r['err']}"] if r['err'] != 'none' else []
         for cas, attendu in ATTENDU.items():
             if r[cas] != attendu:

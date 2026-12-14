@@ -11,44 +11,23 @@ collapsed with no intro next time. This checks, in a real headless render:
 
 Skips cleanly when no Chrome binary is available."""
 import json
-import re
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
-
-RACINE = Path(__file__).resolve().parent.parent
-
-
-def chrome_binaire():
-    for nom in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome'):
-        if shutil.which(nom):
-            return nom
-    return None
+from chrome import RACINE, chrome_binaire, generer, titre
 
 
-def titre(binaire, profil, chemin_html):
-    sortie = subprocess.run(
-        [binaire, '--headless=new', '--disable-gpu', '--no-sandbox',
-         f'--user-data-dir={profil}', '--window-size=1600,900',
-         '--virtual-time-budget=3000', '--dump-dom', f'file://{chemin_html}'],
-        capture_output=True, text=True, timeout=60).stdout
-    m = re.search(r'<title>(.*?)</title>', sortie, re.S)
-    return m.group(1) if m else ''
+
+def titre_profil(binaire, profil, chemin_html):  # localStorage shared between loads
+    return titre(binaire, f'file://{chemin_html}', 3000, f'--user-data-dir={profil}')
 
 
 def principal():
-    binaire = chrome_binaire()
-    if not binaire:
-        print('test_panneau : skipped (no Chrome binary found)')
-        return 0
+    binaire = chrome_binaire('test_panneau')
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         page = td / 'chinook.html'
-        subprocess.run(
-            [str(RACINE / 'mcdview.py'), str(RACINE / 'exemples' / 'chinook.sql'),
-             '-o', str(page), '--titre', 'Chinook'], check=True, capture_output=True)
+        generer(RACINE / 'exemples' / 'chinook.sql', page, '--titre', 'Chinook')
         source = page.read_text()
         profil = td / 'profil'
         echecs = []
@@ -62,7 +41,7 @@ def principal():
             "var ls=null;try{ls=localStorage.getItem('mcdview:panneau');}catch(e){}"
             "document.title=JSON.stringify({intro:intro,ls:ls});"
             "},80);});</script></body>"))
-        t1 = titre(binaire, str(profil), str(p1))
+        t1 = titre_profil(binaire, str(profil), str(p1))
         if not t1.startswith('{'):
             print(f'test_panneau : FAIL — no measurement, first visit (title={t1!r})')
             return 1
@@ -78,7 +57,7 @@ def principal():
             "<script>window.addEventListener('load',function(){"
             "try{localStorage.setItem('mcdview:panneau','reduit');}catch(e){}"
             "document.title='SEEDED';});</script></body>"))
-        if titre(binaire, str(profil), str(seed)) != 'SEEDED':
+        if titre_profil(binaire, str(profil), str(seed)) != 'SEEDED':
             print('test_panneau : FAIL — could not seed the panel preference')
             return 1
         p2 = td / 'p2.html'
@@ -88,7 +67,7 @@ def principal():
             "reduit:document.body.classList.contains('panneau-reduit'),"
             "intro:document.body.classList.contains('intro-panneau')});"
             "},80);});</script></body>"))
-        t2 = titre(binaire, str(profil), str(p2))
+        t2 = titre_profil(binaire, str(profil), str(p2))
         if not t2.startswith('{'):
             print(f'test_panneau : FAIL — no measurement, remembered (title={t2!r})')
             return 1

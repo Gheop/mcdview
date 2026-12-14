@@ -9,15 +9,11 @@ In a real headless render of Pagila, through the real toolbar button:
 - a page opened with ?schema=show starts with the prefix shown.
 
 Skips cleanly when no Chrome binary is available."""
-import json
-import re
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from chrome import RACINE, chrome_binaire, generer, injecter, mesure
 
-RACINE = Path(__file__).resolve().parent.parent
 
 SONDE = r"""
 <script>
@@ -49,35 +45,16 @@ window.addEventListener('load', function () {
 """
 
 
-def chrome_binaire():
-    for nom in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome'):
-        if shutil.which(nom):
-            return nom
-    return None
-
-
 def mesurer(binaire, page, requete=''):
-    sortie = subprocess.run(
-        [binaire, '--headless=new', '--disable-gpu', '--no-sandbox',
-         '--window-size=1600,900', '--virtual-time-budget=6000',
-         '--dump-dom', f'file://{page}{requete}'],
-        capture_output=True, text=True, timeout=60).stdout
-    mt = re.search(r'<title>(.*?)</title>', sortie, re.S)
-    if not mt or not mt.group(1).startswith('{'):
-        return None
-    return json.loads(mt.group(1))
+    return mesure(binaire, f'file://{page}{requete}', 6000)[0]
 
 
 def principal():
-    binaire = chrome_binaire()
-    if not binaire:
-        print('test_schema : skipped (no Chrome binary found)')
-        return 0
+    binaire = chrome_binaire('test_schema')
     with tempfile.TemporaryDirectory() as td:
         page = Path(td) / 'pagila.html'
-        subprocess.run([str(RACINE / 'mcdview.py'), str(RACINE / 'exemples' / 'pagila.sql'),
-                        '-o', str(page), '--titre', 'Pagila'], check=True, capture_output=True)
-        page.write_text(page.read_text().replace('</body>', SONDE + '</body>'))
+        generer(RACINE / 'exemples' / 'pagila.sql', page, '--titre', 'Pagila')
+        injecter(page, SONDE)
         r, lien = mesurer(binaire, page), mesurer(binaire, page, '?schema=show')
         if r is None or lien is None:
             print(f'test_schema : FAIL — no measurement ({r!r}, {lien!r})')
