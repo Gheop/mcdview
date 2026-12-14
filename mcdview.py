@@ -33,11 +33,8 @@ def version_mcdview():
     """The single source of truth is pyproject.toml. When installed, read it
     from the package metadata; in a source checkout, from the sibling file."""
     try:
-        from importlib.metadata import version, PackageNotFoundError
-        try:
-            return version('mcdview')
-        except PackageNotFoundError:
-            pass
+        from importlib.metadata import version
+        return version('mcdview')
     except Exception:
         pass
     try:
@@ -75,6 +72,22 @@ RE_MOT_CONTRAINTE = re.compile(
     r'(?:CONSTRAINT|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE|CHECK|EXCLUDE|LIKE|REFERENCES)\b', re.I)
 
 
+# a quoted or bare identifier: "x" (PostgreSQL), `x` (MySQL), [x] (SQL Server)
+IDENT_Q = r'(?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|\w+)'
+# an optionally schema-qualified, optionally double-quoted name: groups
+# (schema, name), see cle_table
+NOM_PG = r'(?:"?(\w+)"?\.)?"?(\w+)"?'
+# the opening of a CREATE TABLE statement up to its parenthesis
+RE_TETE_CORPS = (r'CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?' + NOM_PG + r'\s*\(')
+# ALTER TABLE [ONLY] [schema.]name ADD
+ALTER_ADD = r'ALTER\s+TABLE\s+(?:ONLY\s+)?' + NOM_PG + r'\s+ADD\s+'
+
+
+def cle_table(schema, nom):
+    """The key of a table in the parsed model: schema.name, public by default."""
+    return f"{schema or 'public'}.{nom}"
+
+
 RE_COLONNE = re.compile(r'"?(\w+)"?\s+(.+)$')
 # SQL keywords are case-insensitive: `create table`, `not null` and
 # `primary key` are as common as their upper-case forms in hand-written DDL
@@ -87,7 +100,7 @@ RE_DEFAUT = re.compile(r'(?<!\s)\s*\bDEFAULT\s+(.*)$', re.I)
 RE_COUPE = re.compile(r'(?<!\s)\s+\b(?:REFERENCES|GENERATED|COLLATE|CONSTRAINT|PRIMARY|UNIQUE|CHECK'
                       r'|NULL|AUTO_INCREMENT|AUTOINCREMENT|IDENTITY)\b', re.I)
 # SQL Server writes `PRIMARY KEY CLUSTERED (id ASC)`, its names in brackets
-RE_PK_TABLE = re.compile(r'(?:CONSTRAINT\s+(?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|\w+)\s+)?'
+RE_PK_TABLE = re.compile(r'(?:CONSTRAINT\s+' + IDENT_Q + r'\s+)?'
                          r'PRIMARY\s+KEY\s*(?:(?:NON)?CLUSTERED\s*)?\(([^)]+)\)', re.I)
 # FKs declared inside a CREATE TABLE body (pg_dump uses ALTER TABLE instead, but
 # hand-written schemas embed them): a table-level FOREIGN KEY (...) REFERENCES,
@@ -95,9 +108,8 @@ RE_PK_TABLE = re.compile(r'(?:CONSTRAINT\s+(?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|\
 # lean on the target PK, and either can be self-referential.
 RE_FK_TABLE = re.compile(
     r'(?:CONSTRAINT\s+"?\w+"?\s+)?FOREIGN\s+KEY\s*\(([^)]+)\)\s*'
-    r'REFERENCES\s+(?:"?(\w+)"?\.)?"?(\w+)"?(?:\s*\(([^)]+)\))?', re.I)
-RE_FK_INLINE = re.compile(
-    r'\bREFERENCES\s+(?:"?(\w+)"?\.)?"?(\w+)"?(?:\s*\(([^)]+)\))?', re.I)
+    r'REFERENCES\s+' + NOM_PG + r'(?:\s*\(([^)]+)\))?', re.I)
+RE_FK_INLINE = re.compile(r'\bREFERENCES\s+' + NOM_PG + r'(?:\s*\(([^)]+)\))?', re.I)
 RE_UNIQUE_TABLE = re.compile(
     r'^\s*(?:CONSTRAINT\s+"?(\w+)"?\s+)?UNIQUE\b[^(]*\(([^)]+)\)', re.I)
 RE_UNIQUE_MOT = re.compile(r'\bUNIQUE\b', re.I)
@@ -116,7 +128,7 @@ RE_LIGNE_SUITE = re.compile(
     r'|CHECK|GENERATED|IDENTITY|AUTO_INCREMENT|PRIMARY\s+KEY|UNIQUE|CONSTRAINT)\b', re.I)
 # an entry that is a column name alone so far: Oracle-style DDL puts the name,
 # the type and NOT NULL each on its own line
-RE_NOM_SEUL = re.compile(r'\s*(?:,\s*)?(?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|\w+)\s*$')
+RE_NOM_SEUL = re.compile(r'\s*(?:,\s*)?' + IDENT_Q + r'\s*$')
 # a line that opens a table constraint: SQL Server takes one with no comma
 # before it (`Activo BIT DEFAULT 1` then `CONSTRAINT PK_x PRIMARY KEY (id)`),
 # so it never continues the column above. The table form carries a column
@@ -124,9 +136,8 @@ RE_NOM_SEUL = re.compile(r'\s*(?:,\s*)?(?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|\w+)\
 # REFERENCES t`) have none and still continue their column. A constraint name
 # alone on its line is told apart by the line after it
 RE_CONTRAINTE_TABLE = re.compile(
-    r'\s*(?:CONSTRAINT\s+(?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|\w+)\s+)?'
-    r'(?:PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY)\b[^(\n]*\(', re.I)
-RE_CONTRAINTE_NOM = re.compile(r'\s*CONSTRAINT\s+(?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|\w+)\s*$', re.I)
+    r'\s*(?:CONSTRAINT\s+' + IDENT_Q + r'\s+)?(?:PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY)\b[^(\n]*\(', re.I)
+RE_CONTRAINTE_NOM = re.compile(r'\s*CONSTRAINT\s+' + IDENT_Q + r'\s*$', re.I)
 # what follows the last comma of a line: a -- comment, or MySQL's # comment
 RE_FIN_COMMENTAIRE = re.compile(r'(?:--|(?<!\S)#).*$')
 # MySQL's plain index in a CREATE TABLE body: `KEY name (a, b(10))`, and SQL
@@ -159,7 +170,7 @@ def index_clickhouse(e):
     if not RE_NOMS_CH.fullmatch(expr):
         return {}
     cols = cols_index(re.sub(r'^tuple\s*|[()]', '', expr, flags=re.I))
-    return {'nom': mc.group(1), 'cols': cols, 'unique': False} if cols else {}
+    return nouvel_index(mc.group(1), cols, False) if cols else {}
 
 
 # a prefix length or a sort order in an index column list; (?<!\s) starts
@@ -274,6 +285,10 @@ def nouvelle_colonne(nom, typ, nn=False, defaut=''):
     return {'nom': nom, 'type': typ, 'nn': nn, 'defaut': defaut}
 
 
+def nouvel_index(nom, cols, unique):
+    return {'nom': nom, 'cols': cols, 'unique': unique}
+
+
 def nouvelle_fk(de, col, vers, colcible, nom='', on_delete='', on_update=''):
     """The foreign-key record every parser produces (one line from `de.col` to
     `vers.colcible`); `nom` is the constraint name, used only by --fk-audit.
@@ -283,16 +298,26 @@ def nouvelle_fk(de, col, vers, colcible, nom='', on_delete='', on_update=''):
             'nom': nom, 'audit': False, 'on_delete': on_delete, 'on_update': on_update}
 
 
-RE_ON_DELETE = re.compile(r'ON\s+DELETE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)', re.I)
-RE_ON_UPDATE = re.compile(r'ON\s+UPDATE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)', re.I)
+def lier(fks, vues, de, sources, vers, cibles, nom='', od='', ou=''):
+    """Append one FK per source column, paired with the target column at the
+    same position ('' past the end of `cibles`), unless `vues` already holds
+    that link."""
+    for i, col in enumerate(sources):
+        dcol = cibles[i] if i < len(cibles) else ''
+        if (de, col, vers, dcol) not in vues:
+            vues.add((de, col, vers, dcol))
+            fks.append(nouvelle_fk(de, col, vers, dcol, nom, od, ou))
+
+
+RE_ACTIONS = [re.compile(r'ON\s+' + evt + r'\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)', re.I)
+              for evt in ('DELETE', 'UPDATE')]
 
 
 def actions_ref(tail):
     """Extract ON DELETE / ON UPDATE actions from the text trailing a REFERENCES
     clause (order varies, e.g. pagila writes ON UPDATE before ON DELETE)."""
-    d, u = RE_ON_DELETE.search(tail), RE_ON_UPDATE.search(tail)
-    norm = lambda m: re.sub(r'\s+', ' ', m.group(1)).upper() if m else ''
-    return norm(d), norm(u)
+    return tuple(re.sub(r'\s+', ' ', m.group(1)).upper() if (m := r.search(tail)) else ''
+                 for r in RE_ACTIONS)
 
 
 RE_LITTERAL = re.compile(r"'(?:[^']|'')*'")
@@ -434,9 +459,8 @@ def entrees_en_table(sch, nom, entrees):
             continue
         mi = RE_INDEX_CORPS.match(e)
         if mi:
-            if cols_index(mi.group('cols')):
-                index.append({'nom': mi.group('nom') or '', 'cols': cols_index(mi.group('cols')),
-                              'unique': bool(mi.group('unique'))})
+            if (ixcols := cols_index(mi.group('cols'))):
+                index.append(nouvel_index(mi.group('nom') or '', ixcols, bool(mi.group('unique'))))
             continue
         if not e or e.startswith('--') or RE_MOT_CONTRAINTE.match(e):
             continue
@@ -539,11 +563,8 @@ def cols_create_index(src, pos):
         if m:
             e = m.group(1).strip('"`[]')
         else:
-            fin = True
-            while fin:
-                fin = next((f for f in FINS_COL_INDEX if e.upper().endswith(f)), None)
-                if fin:
-                    e = e[:-len(fin)]
+            while (fin := next((f for f in FINS_COL_INDEX if e.upper().endswith(f)), None)):
+                e = e[:-len(fin)]
         if e:
             cols.append(e)
     return cols
@@ -599,9 +620,7 @@ def analyser_sql_texte(src):
     # the opening parenthesis may end the line or stand on its own. The body
     # is delimited by string search, not by a lazy `.*?` regex: on malformed
     # input (many openers, no closer) the latter backtracks catastrophically.
-    for m in re.finditer(
-            r'CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?(\w+)"?\.)?"?(\w+)"?\s*\(\n',
-            src, re.I):
+    for m in re.finditer(RE_TETE_CORPS + r'\n', src, re.I):
         if RE_PARTITION_OF.search(src, m.start(), m.end()):
             continue
         fin = src.find('\n)', m.end())
@@ -628,20 +647,17 @@ def analyser_sql_texte(src):
         corps = src[m.end():fin]
         if RE_TETE_TABLE.search(corps):  # opener with no closer: not a real body
             continue
-        sch = m.group(1) or 'public'
-        nom = m.group(2)
-        tables[f'{sch}.{nom}'] = entrees_en_table(sch, nom, regrouper_lignes(corps.split('\n')))
-        corps_par_cle[f'{sch}.{nom}'] = corps
+        cle = cle_table(*m.groups())
+        tables[cle] = entrees_en_table(m.group(1) or 'public', m.group(2), regrouper_lignes(corps.split('\n')))
+        corps_par_cle[cle] = corps
 
     # single-line / compact CREATE TABLE (open paren NOT followed by a newline):
     # the fast pass above needs "(\n", so a one-line "CREATE TABLE t (a int);"
     # would otherwise only parse through sqlglot. Handle it here, bounded to the
     # opener's own line so a "CREATE TABLE a (\n" bomb (newline right after the
     # paren) yields an empty body and costs nothing.
-    for m in re.finditer(
-            r'CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?(\w+)"?\.)?"?(\w+)"?\s*\(',
-            src, re.I):
-        cle = f"{m.group(1) or 'public'}.{m.group(2)}"
+    for m in re.finditer(RE_TETE_CORPS, src, re.I):
+        cle = cle_table(*m.groups())
         if cle in tables:  # already built by the multi-line pass
             continue
         # first try the opener's own line only — the common single-line table,
@@ -675,36 +691,34 @@ def analyser_sql_texte(src):
     parent = {}
     for m in re.finditer(
             r'CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:(\w+)\.)?(\w+)\s+PARTITION\s+OF\s+(?:(\w+)\.)?(\w+)', src, re.I):
-        enfant = f"{m.group(1) or 'public'}.{m.group(2)}"
-        parent[enfant] = f"{m.group(3) or 'public'}.{m.group(4)}"
+        parent[cle_table(*m.group(1, 2))] = cle_table(*m.group(3, 4))
     for m in re.finditer(
             r'ALTER\s+TABLE\s+(?:ONLY\s+)?(?:(\w+)\.)?(\w+)\s+ATTACH\s+PARTITION\s+'
             r'(?:(\w+)\.)?(\w+)', src, re.I):
-        enfant = f"{m.group(3) or 'public'}.{m.group(4)}"
-        parent[enfant] = f"{m.group(1) or 'public'}.{m.group(2)}"
+        parent[cle_table(*m.group(3, 4))] = cle_table(*m.group(1, 2))
     for enfant in parent:
         tables.pop(enfant, None)
 
-    def resoudre(cle):
+    def resoudre(schema, nom):
+        """The table a name stands for once partitions are folded back."""
+        cle = cle_table(schema, nom)
         while cle in parent:
             cle = parent[cle]
         return cle
 
     # primary keys declared afterwards (pg_dump -s style), named or not
     # (Oracle exports write `alter table T add primary key (ID)`)
-    for m in re.finditer(
-            r'ALTER\s+TABLE\s+(?:ONLY\s+)?(?:"?(\w+)"?\.)?"?(\w+)"?\s+ADD\s+(?:CONSTRAINT\s+"?\w+"?\s+)?'
-            r'PRIMARY\s+KEY\s*(?:(?:NON)?CLUSTERED\s*)?\(([^)]+)\)', src, re.I):
-        cle = resoudre(f"{m.group(1) or 'public'}.{m.group(2)}")
+    for m in re.finditer(ALTER_ADD + r'(?:CONSTRAINT\s+"?\w+"?\s+)?'
+                         r'PRIMARY\s+KEY\s*(?:(?:NON)?CLUSTERED\s*)?\(([^)]+)\)', src, re.I):
+        cle = resoudre(*m.group(1, 2))
         if cle in tables and not tables[cle]['pk']:
             tables[cle]['pk'] = cols_index(m.group(3))
 
     # columns added afterwards: ALTER TABLE t ADD [COLUMN] name type;
-    for m in re.finditer(
-            r'ALTER\s+TABLE\s+(?:ONLY\s+)?(?:"?(\w+)"?\.)?"?(\w+)"?\s+ADD\s+(?:COLUMN\s+)?'
-            r'(?!CONSTRAINT\b|PRIMARY\b|FOREIGN\b|UNIQUE\b|CHECK\b|INDEX\b|KEY\b|\()'
-            r'["\[`]?(\w+)["\]`]?\s+([^;,\n]+)', src, re.I):
-        cle = resoudre(f"{m.group(1) or 'public'}.{m.group(2)}")
+    for m in re.finditer(ALTER_ADD + r'(?:COLUMN\s+)?'
+                         r'(?!CONSTRAINT\b|PRIMARY\b|FOREIGN\b|UNIQUE\b|CHECK\b|INDEX\b|KEY\b|\()'
+                         r'["\[`]?(\w+)["\]`]?\s+([^;,\n]+)', src, re.I):
+        cle = resoudre(*m.group(1, 2))
         col = analyser_colonne(f"{m.group(3)} {m.group(4).strip()}")
         if cle in tables and col and col['nom'] not in {c['nom'] for c in tables[cle]['cols']}:
             tables[cle]['cols'].append(col)
@@ -714,73 +728,55 @@ def analyser_sql_texte(src):
     # ALTER TABLE ADD CONSTRAINT ... UNIQUE covers unique keys)
     for m in re.finditer(
             r'CREATE\s+(UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?'
-            r'"?([\w$#]+)"?\s+ON\s+(?:ONLY\s+)?(?:"?(\w+)"?\.)?"?(\w+)"?[^(;]*\(', src, re.I):
-        cle = resoudre(f"{m.group(3) or 'public'}.{m.group(4)}")
-        cols = cols_create_index(src, m.end()) if cle in tables else None
-        if cols is None and cle in tables:
+            r'"?([\w$#]+)"?\s+ON\s+(?:ONLY\s+)?' + NOM_PG + r'[^(;]*\(', src, re.I):
+        cle = resoudre(*m.group(3, 4))
+        if cle not in tables:
+            continue
+        cols = cols_create_index(src, m.end())
+        if cols is None:
             # an unbalanced list: its text up to the first `)`, as before
             j = src.find(')', m.end(), m.end() + 5000)
             cols = cols_index(src[m.end():j]) if j != -1 else None
         if cols:
-            tables[cle]['index'].append({'nom': m.group(2), 'cols': cols, 'unique': bool(m.group(1))})
-    for m in re.finditer(
-            r'ALTER\s+TABLE\s+(?:ONLY\s+)?(?:"?(\w+)"?\.)?"?(\w+)"?\s+ADD\s+CONSTRAINT\s+'
-            r'"?(\w+)"?\s+UNIQUE\s*\(([^)]+)\)', src, re.I):
-        cle = resoudre(f"{m.group(1) or 'public'}.{m.group(2)}")
+            tables[cle]['index'].append(nouvel_index(m.group(2), cols, bool(m.group(1))))
+    for m in re.finditer(ALTER_ADD + r'CONSTRAINT\s+"?(\w+)"?\s+UNIQUE\s*\(([^)]+)\)', src, re.I):
+        cle = resoudre(*m.group(1, 2))
         if cle in tables:
-            tables[cle]['index'].append(
-                {'nom': m.group(3), 'cols': cols_index(m.group(4)), 'unique': True})
+            tables[cle]['index'].append(nouvel_index(m.group(3), cols_index(m.group(4)), True))
 
-    for m in re.finditer(r"COMMENT\s+ON\s+TABLE\s+(?:\"?(\w+)\"?\.)?\"?(\w+)\"?\s+IS\s+E?'((?:[^']|'')*)'", src, re.I):
-        cle = f"{m.group(1) or 'public'}.{m.group(2)}"
+    for m in re.finditer(r"COMMENT\s+ON\s+TABLE\s+" + NOM_PG + r"\s+IS\s+E?'((?:[^']|'')*)'", src, re.I):
+        cle = cle_table(*m.group(1, 2))
         if cle in tables:
             tables[cle]['comment'] = m.group(3).replace("''", "'")
-    for m in re.finditer(r"COMMENT\s+ON\s+COLUMN\s+(?:\"?(\w+)\"?\.)?\"?(\w+)\"?\.\"?(\w+)\"?\s+IS\s+E?'((?:[^']|'')*)'", src, re.I):
-        cle = f"{m.group(1) or 'public'}.{m.group(2)}"
+    for m in re.finditer(r"COMMENT\s+ON\s+COLUMN\s+" + NOM_PG + r"\.\"?(\w+)\"?\s+IS\s+E?'((?:[^']|'')*)'", src, re.I):
+        cle = cle_table(*m.group(1, 2))
         if cle in tables:
             tables[cle]['colcomments'][m.group(3)] = m.group(4).replace("''", "'")
 
     # FKs, including composite ones, targets without columns (= target PK)
     # and declarations carried by partitions (folded back, then deduplicated)
     vues = set()
-    for m in re.finditer(
-            r'ALTER\s+TABLE\s+(?:ONLY\s+)?(?:"?(\w+)"?\.)?"?(\w+)"?\s+ADD\s+(?:CONSTRAINT\s+"?(\w+)"?\s+)?'
-            r'FOREIGN\s+KEY\s*\(([^)]+)\)\s*REFERENCES\s+(?:"?(\w+)"?\.)?"?(\w+)"?(?:\s*\(([^)]+)\))?',
-            src, re.I):
+    for m in re.finditer(ALTER_ADD + r'(?:CONSTRAINT\s+"?(\w+)"?\s+)?'
+                         r'FOREIGN\s+KEY\s*\(([^)]+)\)\s*REFERENCES\s+' + NOM_PG + r'(?:\s*\(([^)]+)\))?',
+                         src, re.I):
         ssch, stab, cname, scols, dsch, dtab, dcols = m.groups()
-        suite = suite_fk(src, m.end())
-        de = resoudre(f"{ssch or 'public'}.{stab}")
-        vers = resoudre(f"{dsch or 'public'}.{dtab}")
-        if de not in tables or vers not in tables:
-            continue
-        sources = identifiants(scols)
-        cibles = (identifiants(dcols) if dcols
-                  else tables[vers]['pk'])
-        od, ou = actions_ref(suite or '')
-        for i, scol in enumerate(sources):
-            dcol = cibles[i] if i < len(cibles) else ''
-            if (de, scol, vers, dcol) in vues:
-                continue
-            vues.add((de, scol, vers, dcol))
-            fks.append(nouvelle_fk(de, scol, vers, dcol, cname or '', od, ou))
+        de, vers = resoudre(ssch, stab), resoudre(dsch, dtab)
+        if de in tables and vers in tables:
+            lier(fks, vues, de, identifiants(scols), vers,
+                 identifiants(dcols) if dcols else tables[vers]['pk'],
+                 cname or '', *actions_ref(suite_fk(src, m.end())))
 
     # FKs embedded in the CREATE TABLE body (hand-written schemas): a column-level
     # inline `col type REFERENCES tgt(id)` and a table-level `FOREIGN KEY (...)
     # REFERENCES tgt(...)`, mono or composite, possibly self-referential. Scanned
     # on the stored bodies once every table exists (so a column-less REFERENCES
     # can fall back to the target PK), deduplicated against the ALTER pass above.
-    def ajouter_fk(de, scol, vers, dcol, nom, od='', ou=''):
-        if (de, scol, vers, dcol) in vues:
-            return
-        vues.add((de, scol, vers, dcol))
-        fks.append(nouvelle_fk(de, scol, vers, dcol, nom, od, ou))
-
     def ajouter_unique(de, nom, cols):
         if cols and not any(ix['cols'] == cols and ix['unique'] for ix in tables[de]['index']):
-            tables[de]['index'].append({'nom': nom, 'cols': cols, 'unique': True})
+            tables[de]['index'].append(nouvel_index(nom, cols, True))
 
     for cle, corps in corps_par_cle.items():
-        de = resoudre(cle)
+        de = resoudre(*cle.split('.', 1))  # names are \w+: one dot
         if de not in tables:
             continue
         # this pass only ever yields FKs from a REFERENCES token (RE_FK_TABLE /
@@ -817,19 +813,15 @@ def analyser_sql_texte(src):
             elif RE_DEBUT_CONTRAINTE.match(e):
                 continue  # a non-FK table constraint (PK/UNIQUE/CHECK…)
             else:
-                cm = RE_COLONNE.match(e)
                 mi = RE_FK_INLINE.search(e) if cm else None
                 if not mi:
                     continue
                 dsch, dtab, dcols = mi.groups()
                 sources = [cm.group(1).strip('"`')]
-            vers = resoudre(f"{dsch or 'public'}.{dtab}")
-            if vers not in tables:
-                continue
-            cibles = identifiants(dcols) if dcols else tables[vers]['pk']
-            od, ou = actions_ref(e)
-            for i, scol in enumerate(sources):
-                ajouter_fk(de, scol, vers, cibles[i] if i < len(cibles) else '', '', od, ou)
+            vers = resoudre(dsch, dtab)
+            if vers in tables:
+                lier(fks, vues, de, sources, vers,
+                     identifiants(dcols) if dcols else tables[vers]['pk'], '', *actions_ref(e))
     return tables, fks
 
 
@@ -958,18 +950,15 @@ def normaliser_casse(tables, fks):
     """Map PK/FK column names onto the actual column name when they differ only
     by case (unquoted SQL identifiers are case-insensitive), so the 🔑/🔗 icons
     match. A name with no case-insensitive match is left as is (a real phantom)."""
+    def reel(t, nom):
+        return {c['nom'].lower(): c['nom'] for c in t['cols']}.get(nom.lower(), nom)
     for t in tables.values():
-        reel = {c['nom'].lower(): c['nom'] for c in t['cols']}
-        t['pk'] = [reel.get(p.lower(), p) for p in t['pk']]
+        t['pk'] = [reel(t, p) for p in t['pk']]
     for f in fks:
-        src = tables.get(f['de'])
-        if src:
-            f['col'] = {c['nom'].lower(): c['nom'] for c in src['cols']}.get(
-                f['col'].lower(), f['col'])
-        dst = tables.get(f['vers'])
-        if dst and f['colcible']:
-            f['colcible'] = {c['nom'].lower(): c['nom'] for c in dst['cols']}.get(
-                f['colcible'].lower(), f['colcible'])
+        if f['de'] in tables:
+            f['col'] = reel(tables[f['de']], f['col'])
+        if f['vers'] in tables and f['colcible']:
+            f['colcible'] = reel(tables[f['vers']], f['colcible'])
     return tables, fks
 
 
@@ -1116,7 +1105,7 @@ def ajouter_cles_alter(src, tables):
                 continue
             unique = genre.startswith('UNIQUE')
             if not any(ix['cols'] == cols and ix['unique'] == unique for ix in t['index']):
-                t['index'].append({'nom': c.group(2) or '', 'cols': cols, 'unique': unique})
+                t['index'].append(nouvel_index(c.group(2) or '', cols, unique))
 
 
 # sqlglot's MySQL dialect reads POINT, POLYGON… as function names and the
@@ -1271,9 +1260,6 @@ def analyser_sqlglot(chemin, dialecte, strict=True, src=None):
     tables, fks = {}, []
     vues = set()
 
-    def cle(tbl):
-        return f"{tbl.db or 'public'}.{tbl.name}"
-
     def nom_unique(u):
         """The name of a UNIQUE constraint in sqlglot's tree: `CONSTRAINT n UNIQUE
         (a)` names the enclosing Constraint; MySQL's `UNIQUE KEY n (a)` names the
@@ -1338,24 +1324,25 @@ def analyser_sqlglot(chemin, dialecte, strict=True, src=None):
         mi = RE_INDEX_CORPS.match(src, debut)
         if not mi or not cols_index(mi.group('cols')):
             return None
-        return {'nom': mi.group('nom') or '', 'cols': cols_index(mi.group('cols')), 'unique': False}
+        return nouvel_index(mi.group('nom') or '', cols_index(mi.group('cols')), False)
 
     def ajouter_fk(de, cols, ref, nom):
         cible = ref.find(exp.Table)
         if not cible:
             return
-        vers = cle(cible)
+        vers = cle_table(cible.db, cible.name)
         sch = ref.find(exp.Schema)
         cibles = [i.name for i in sch.expressions] if sch else []
         # referential actions live on the Reference node's options, rendered as
         # "ON DELETE CASCADE" / "ON UPDATE SET NULL"; reuse the regex extractor
-        od, ou = actions_ref(' '.join(str(o) for o in (ref.args.get('options') or [])))
-        for i, col in enumerate(cols):
-            dcol = cibles[i] if i < len(cibles) else ''
-            if (de, col, vers, dcol) in vues:
-                continue
-            vues.add((de, col, vers, dcol))
-            fks.append(nouvelle_fk(de, col, vers, dcol, nom or '', od, ou))
+        lier(fks, vues, de, cols, vers, cibles, nom or '',
+             *actions_ref(' '.join(str(o) for o in (ref.args.get('options') or []))))
+
+    def fks_de(stmt, k):  # the FOREIGN KEY constraints a statement declares
+        for fk in stmt.find_all(exp.ForeignKey):
+            ref = fk.args.get('reference')
+            if ref:
+                ajouter_fk(k, [c.name for c in fk.expressions], ref, nom_fk(fk))
 
     for stmt in arbre:
         if isinstance(stmt, exp.Create) and stmt.kind == 'TABLE':
@@ -1363,7 +1350,7 @@ def analyser_sqlglot(chemin, dialecte, strict=True, src=None):
             tbl = noeud.this if isinstance(noeud, exp.Schema) else noeud
             if not isinstance(tbl, exp.Table):
                 continue
-            k = cle(tbl)
+            k = cle_table(tbl.db, tbl.name)
             cols, pk, colcomments = [], [], {}
             defs = list(stmt.find_all(exp.ColumnDef))
             if dialecte == 'sqlite' and isinstance(noeud, exp.Schema):
@@ -1406,10 +1393,7 @@ def analyser_sqlglot(chemin, dialecte, strict=True, src=None):
                     comment = p.this.name
             tables[k] = nouvelle_table(tbl.db or 'public', tbl.name, cols, pk,
                                        comment, colcomments, index_corps)
-            for fk in stmt.find_all(exp.ForeignKey):
-                ref = fk.args.get('reference')
-                if ref:
-                    ajouter_fk(k, [c.name for c in fk.expressions], ref, nom_fk(fk))
+            fks_de(stmt, k)
             # inline UNIQUE constraints become indexes: table-level `UNIQUE (a, b)`
             # carries its columns, column-level `col INT UNIQUE` has none (its
             # column is the enclosing definition)
@@ -1420,20 +1404,18 @@ def analyser_sqlglot(chemin, dialecte, strict=True, src=None):
                     cd = u.find_ancestor(exp.ColumnDef)
                     noms = [cd.name] if cd else []
                 if noms:
-                    tables[k]['index'].append({'nom': nom_unique(u), 'cols': noms, 'unique': True})
+                    tables[k]['index'].append(nouvel_index(nom_unique(u), noms, True))
             # MySQL declares plain indexes in the body: KEY / INDEX name (cols);
             # mysqldump writes one for every foreign key
             for ix in stmt.find_all(exp.IndexColumnConstraint):
                 noms = [e.name for e in ix.expressions if e.name]
                 if noms:
-                    tables[k]['index'].append(
-                        {'nom': ix.this.name if ix.this is not None else '',
-                         'cols': noms, 'unique': False})
+                    tables[k]['index'].append(nouvel_index(ix.this.name if ix.this is not None else '', noms, False))
         elif isinstance(stmt, exp.Create) and stmt.kind == 'INDEX':
             idx = stmt.this
             tbl = idx.args.get('table') if idx is not None else None
             if tbl is not None:
-                k = cle(tbl)
+                k = cle_table(tbl.db, tbl.name)
                 if k in tables:
                     tables[k]['index'].append(
                         {'nom': idx.name, 'unique': bool(stmt.args.get('unique')),
@@ -1441,7 +1423,7 @@ def analyser_sqlglot(chemin, dialecte, strict=True, src=None):
         elif isinstance(stmt, exp.Alter):
             src_tbl = stmt.find(exp.Table)
             if src_tbl:
-                k = cle(src_tbl)
+                k = cle_table(src_tbl.db, src_tbl.name)
                 # columns added afterwards: ALTER TABLE t ADD [COLUMN] c type
                 if k in tables:
                     noms = {c['nom'] for c in tables[k]['cols']}
@@ -1449,18 +1431,13 @@ def analyser_sqlglot(chemin, dialecte, strict=True, src=None):
                         if isinstance(d, exp.ColumnDef) and d.name and d.name not in noms:
                             tables[k]['cols'].append(colonne_sqlglot(d)[0])
                             noms.add(d.name)
-                for fk in stmt.find_all(exp.ForeignKey):
-                    ref = fk.args.get('reference')
-                    if ref:
-                        ajouter_fk(k, [c.name for c in fk.expressions], ref, nom_fk(fk))
+                fks_de(stmt, k)
                 for u in stmt.find_all(exp.UniqueColumnConstraint):
                     if k not in tables:
                         continue
-                    sch = u.this if u.this is not None else None
-                    noms = [e.name for e in getattr(sch, 'expressions', [])] if sch else []
+                    noms = [e.name for e in getattr(u.this, 'expressions', [])] if u.this else []
                     if noms:
-                        tables[k]['index'].append(
-                            {'nom': nom_unique(u), 'cols': noms, 'unique': True})
+                        tables[k]['index'].append(nouvel_index(nom_unique(u), noms, True))
 
     ajouter_cles_alter(src, tables)
     if dialecte == 'sqlite':
@@ -1491,6 +1468,11 @@ def indice_dialecte(chemin):
 # crafted input hang the process or exhaust memory.
 DELAI_OUTIL = 300          # kill an external converter after this many seconds
 LIMITE_XML = 80 * 1024 * 1024   # cap the model XML we decompress/parse (80 MB)
+
+
+def fichier_temp(nom):
+    """A path named `nom` in a fresh private temporary directory."""
+    return Path(tempfile.mkdtemp(prefix='mcdview-')) / nom
 
 
 def executer(cmd, **kw):
@@ -1557,7 +1539,7 @@ def sql_depuis_convertisseur(chemin, outil, cmd, format_nom, vers_stdout=False, 
     vers_stdout: the tool prints the SQL (captured) instead of writing sortie."""
     if not shutil.which(outil):
         sys.exit(f'reading a {format_nom} file requires {outil} in PATH')
-    sortie = Path(tempfile.mkdtemp(prefix='mcdview-')) / 'export.sql'
+    sortie = fichier_temp('export.sql')
     r = executer([a.format(entree=chemin, sortie=str(sortie)) for a in cmd], env=env)
     if vers_stdout and not r.returncode and r.stdout.strip():
         sortie.write_text(r.stdout)
@@ -1617,7 +1599,7 @@ def sql_depuis_prisma(chemin):
     schemas survive the strict diff validation."""
     if not shutil.which('prisma'):
         sys.exit('reading a Prisma file requires prisma in PATH')
-    tmp = Path(tempfile.mkdtemp(prefix='mcdview-')) / 'schema.prisma'
+    tmp = fichier_temp('schema.prisma')
     tmp.write_text(pretraiter_prisma(Path(chemin).read_text(errors='replace')))
     env = dict(os.environ, DATABASE_URL='postgresql://u:p@localhost:5432/d')
     return sql_depuis_convertisseur(
@@ -1652,7 +1634,7 @@ def sql_depuis_db(url):
     r = executer(cmd, env=env)
     if r.returncode or not r.stdout.strip():
         sys.exit(f'{outil} failed:\n{r.stderr.strip()}')
-    sortie = Path(tempfile.mkdtemp(prefix='mcdview-')) / 'db.sql'
+    sortie = fichier_temp('db.sql')
     sortie.write_text(r.stdout)
     return str(sortie), dialecte
 
@@ -1790,8 +1772,8 @@ def index_rails(args):
     if not cols:
         return None
     mn = re.search(r'name:\s*["\']([^"\']+)["\']|:name\s*=>\s*["\']([^"\']+)["\']', reste)
-    return {'nom': (mn.group(1) or mn.group(2)) if mn else '', 'cols': cols,
-            'unique': bool(re.search(r'unique:\s*true|:unique\s*=>\s*true', reste))}
+    return nouvel_index((mn.group(1) or mn.group(2)) if mn else '', cols,
+                        bool(re.search(r'unique:\s*true|:unique\s*=>\s*true', reste)))
 
 
 RE_VERSION_RAILS = re.compile(
@@ -2152,7 +2134,7 @@ def analyser_drizzle(chemin):
             if '.primaryKey(' in entree:
                 pk.append(col)
             if re.search(r'\.unique\(\s*(["\'`][^"\'`]*["\'`])?\s*\)', entree):
-                index.append({'nom': '', 'cols': [col], 'unique': True})
+                index.append(nouvel_index('', [col], True))
             rm = re.search(r'\.references\(\s*\(\s*\)\s*=>\s*(\w+)\.(\w+)', entree)
             if rm:
                 # .references(() => t.id, { onDelete: "cascade" })
@@ -2180,8 +2162,7 @@ def analyser_drizzle(chemin):
                     break
             ixcols = [champ_col.get(f, f) for f in re.findall(r'\w+\.(\w+)', extra[im.end():ferme])]
             if ixcols:
-                index.append({'nom': im.group(2) or '', 'cols': ixcols,
-                              'unique': im.group(1) != 'index'})
+                index.append(nouvel_index(im.group(2) or '', ixcols, im.group(1) != 'index'))
         # table-level foreignKey({ name?, columns: [t.a, t.b], foreignColumns:
         # [other.x, other.y] }), optionally chained .onDelete("cascade"); a
         # self-reference names the table by the callback parameter, `(t) =>`
@@ -2224,10 +2205,7 @@ def positions_dbm(chemin, tables):
     if len(donnees) > LIMITE_XML:
         sys.exit('the .dbm model is too large to read positions from')
     root = parser_xml(donnees)
-    couleurs = {}
-    for s in root.iter('schema'):
-        if s.get('fill-color'):
-            couleurs[s.get('name')] = s.get('fill-color')
+    couleurs = {s.get('name'): s.get('fill-color') for s in root.iter('schema') if s.get('fill-color')}
     for t in root.iter('table'):
         # an uploaded .dbm is untrusted: a <table> may lack the <schema>/
         # <position> children (or their attributes) this reads. Skip such a
@@ -2245,17 +2223,18 @@ def positions_dbm(chemin, tables):
     return couleurs
 
 
+def taille_table(t):
+    """(width, height) of a table box, estimated from its text."""
+    long_ = max([len(t['nom']) + 4] + [len(c['nom']) + len(c['type']) + 3 for c in t['cols']] + [14])
+    return max(160, long_ * CHAR_W + 30), HDR_H + ROW_H * len(t['cols'])
+
+
 def placement_auto(tables, fks):
     """One zone per schema, balanced columns, related tables kept close."""
     adj = defaultdict(set)
     for f in fks:
         adj[f['de']].add(f['vers'])
         adj[f['vers']].add(f['de'])
-
-    def taille(t):
-        ncols = len(t['cols'])
-        long_ = max([len(t['nom']) + 4] + [len(c['nom']) + len(c['type']) + 3 for c in t['cols']] + [14])
-        return max(160, long_ * CHAR_W + 30), HDR_H + ROW_H * ncols
 
     def ordonner(cles):
         cles = set(cles)
@@ -2284,7 +2263,7 @@ def placement_auto(tables, fks):
     zone_x = 40.0
     for sch in zones:
         cles_sch = ordonner(par_schema[sch])
-        dims = {c: taille(tables[c]) for c in cles_sch}
+        dims = {c: taille_table(tables[c]) for c in cles_sch}
         # column height aimed at a roughly square zone (√area), so a schema
         # neither stretches into an unreadable 40:1 band nor stacks a handful
         # of small tables into a tall single column. A low floor keeps a
@@ -2460,6 +2439,13 @@ def logo_statique(svg):
     return svg
 
 
+def colorer(tables, couleurs):
+    """Give each schema without a colour one from the palette, in name order."""
+    for i, s in enumerate(sorted({t['schema'] for t in tables.values()})):
+        couleurs.setdefault(s, PALETTE[i % len(PALETTE)])
+    return couleurs
+
+
 def composer_page(tables, fks, titre, lang='fr', couleurs=None, dialecte='postgresql',
                   home_url=None, logo_file=None, credit=None, credit_url=None,
                   mode_diff=False, tampon=True):
@@ -2470,10 +2456,7 @@ def composer_page(tables, fks, titre, lang='fr', couleurs=None, dialecte='postgr
     off for a page that already carries mcdview's own branding (the official
     site's default render); mcdview cannot tell that apart from a plain CLI run
     (both have no custom logo/home_url), hence the flag."""
-    couleurs = dict(couleurs or {})
-    for i, s in enumerate(sorted({t['schema'] for t in tables.values()})):
-        couleurs.setdefault(s, PALETTE[i % len(PALETTE)])
-    donnees = {'schemas': couleurs, 'tables': list(tables.values()), 'fks': fks,
+    donnees = {'schemas': colorer(tables, dict(couleurs or {})), 'tables': list(tables.values()), 'fks': fks,
                'dialecte': dialecte, 'diff': mode_diff}
     # '<' escaped in the JSON: no '</script>' or '<!--' can leak from the data
     json_txt = json.dumps(donnees, ensure_ascii=False).replace('<', '\\u003c')
@@ -2519,16 +2502,19 @@ def composer_page(tables, fks, titre, lang='fr', couleurs=None, dialecte='postgr
     return html.replace('__CREDIT__', badge)
 
 
+# the formats read natively, by extension: parser and reported dialect
+NATIFS = [('.mwb', analyser_mwb, 'mysql'), ('.rb', analyser_schema_rb, 'rails'),
+          (('.mmd', '.mermaid', '.md'), analyser_mermaid, 'mermaid'),
+          ('.ts', analyser_drizzle, 'drizzle')]
+
+
 def charger(source, dialect='auto'):
     """Parse any supported model file into (tables, fks, dialect). Converter
     formats (.dbm/.dbml/.prisma) are turned into SQL first; the others are
     native. One dispatch, reused by the main input and the --diff baseline."""
-    if source.endswith('.dbm'):
-        tables, fks, _ = analyser(sql_depuis_dbm(source), 'postgres')
-        return tables, fks, 'postgres'
-    if source.endswith('.dbml'):
-        tables, fks, _ = analyser(sql_depuis_dbml(source), 'postgres')
-        return tables, fks, 'postgres'
+    if source.endswith(('.dbm', '.dbml')):
+        sql = (sql_depuis_dbm if source.endswith('.dbm') else sql_depuis_dbml)(source)
+        return (*analyser(sql, 'postgres')[:2], 'postgres')
     if source.endswith('.prisma'):
         sql = sql_depuis_prisma(source)
         dial = dialecte_prisma(lire_texte(source))
@@ -2544,15 +2530,11 @@ def charger(source, dialect='auto'):
             if tables:
                 return (*normaliser_casse(tables, fks), dial)
         return analyser(sql, 'auto')
-    if source.endswith('.mwb'):
-        return (*normaliser_casse(*analyser_mwb(source)), 'mysql')
-    if source.endswith('.rb'):
-        return (*normaliser_casse(*analyser_schema_rb(source)), 'rails')
-    if source.endswith(('.mmd', '.mermaid', '.md')):
-        return (*normaliser_casse(*analyser_mermaid(source)), 'mermaid')
-    if source.endswith('.ts'):
-        return (*normaliser_casse(*analyser_drizzle(source)), 'drizzle')
+    for fins, lecteur, dial in NATIFS:
+        if source.endswith(fins):
+            return (*normaliser_casse(*lecteur(source)), dial)
     return analyser(source, dialect)
+
 
 
 def comparer(vieux, neuf):
@@ -2613,37 +2595,15 @@ def comparer(vieux, neuf):
             t['diff'] = 'ajoute'
         elif anc and not nou:
             t['diff'] = 'supprime'
-        acols = {c['nom']: c for c in (anc['cols'] if anc else [])}
-        ncols = {c['nom']: c for c in (nou['cols'] if nou else [])}
-        change = False
-        for nom in list(ncols) + [n for n in acols if n not in ncols]:
-            oc, ncc = acols.get(nom), ncols.get(nom)
-            col = dict(ncc or oc)
-            if ncc and not oc:
-                col['diff'] = 'ajoute'
-            elif oc and not ncc:
-                col['diff'] = 'supprime'
-            elif oc != ncc:
-                col['diff'] = 'modifie'
-                if oc['type'] != ncc['type']:
-                    col['avant'] = oc['type']  # previous type: "numeric → bigint"
-            change = change or 'diff' in col
+        def par_nom(t, champ):
+            return {x['nom']: x for x in (t[champ] if t else [])}
+        for _, oc, ncc, col in fusionner(par_nom(anc, 'cols'), par_nom(nou, 'cols')):
+            if col.get('diff') == 'modifie' and oc['type'] != ncc['type']:
+                col['avant'] = oc['type']  # previous type: "numeric → bigint"
             t['cols'].append(col)
         # indexes/unique constraints, matched by name
-        aidx = {i['nom']: i for i in (anc['index'] if anc else [])}
-        nidx = {i['nom']: i for i in (nou['index'] if nou else [])}
-        for nom in list(nidx) + [n for n in aidx if n not in nidx]:
-            oi, ni = aidx.get(nom), nidx.get(nom)
-            ix = dict(ni or oi)
-            if ni and not oi:
-                ix['diff'] = 'ajoute'
-            elif oi and not ni:
-                ix['diff'] = 'supprime'
-            elif oi != ni:
-                ix['diff'] = 'modifie'
-            change = change or 'diff' in ix
-            t['index'].append(ix)
-        if 'diff' not in t and change:
+        t['index'] = [ix for *_, ix in fusionner(par_nom(anc, 'index'), par_nom(nou, 'index'))]
+        if 'diff' not in t and any('diff' in x for x in t['cols'] + t['index']):
             t['diff'] = 'modifie'
         tables[cle] = t
 
@@ -2654,19 +2614,30 @@ def comparer(vieux, neuf):
         de = inv.get(f['de'], f['de']) if traduit else f['de']
         vers = inv.get(f['vers'], f['vers']) if traduit else f['vers']
         return (de, f['col'], vers, f['colcible'])
-    anciens = {cle_fk(f, True): f for f in vf}
-    nouveaux = {cle_fk(f): f for f in nf}
     fks = []
-    for k in list(nouveaux) + [x for x in anciens if x not in nouveaux]:
-        f = dict(nouveaux.get(k) or anciens[k])
-        if k in nouveaux and k not in anciens:
-            f['diff'] = 'ajoute'
-        elif k in anciens and k not in nouveaux:
-            f['diff'] = 'supprime'
+    # a FK is identified by its endpoints: one that differs otherwise is the same FK
+    for k, _, _, f in fusionner({cle_fk(f, True): f for f in vf}, {cle_fk(f): f for f in nf}, False):
         # point a surviving old FK at the renamed table's new endpoints
         f['de'], f['col'], f['vers'], f['colcible'] = k
         fks.append(f)
     return tables, fks
+
+
+def fusionner(anciens, nouveaux, modifie=True):
+    """Walk two keyed collections, the new keys first: yields (key, old,
+    new, merged copy), the copy of the new item (else the old one) carrying
+    its `diff` status — 'ajoute', 'supprime', or with `modifie` 'modifie'
+    when both differ."""
+    for k in list(nouveaux) + [k for k in anciens if k not in nouveaux]:
+        a, n = anciens.get(k), nouveaux.get(k)
+        el = dict(n or a)
+        if a is None:
+            el['diff'] = 'ajoute'
+        elif n is None:
+            el['diff'] = 'supprime'
+        elif modifie and a != n:
+            el['diff'] = 'modifie'
+        yield k, a, n, el
 
 
 def resume_diff(tables, fks, baseline=None):
@@ -2801,12 +2772,7 @@ def vers_svg(tables, fks, couleurs):
     auto-layout positions, the same box sizing as the interactive page, table
     headers colored per schema and their columns. No script, no emoji (so a
     server-side rasteriser renders it cleanly)."""
-    def taille(t):
-        ncols = len(t['cols'])
-        long_ = max([len(t['nom']) + 4] +
-                    [len(c['nom']) + len(c['type']) + 3 for c in t['cols']] + [14])
-        return max(160, long_ * CHAR_W + 30), HDR_H + ROW_H * ncols
-    boxes = {cle: (t['x'], t['y'], *taille(t)) for cle, t in tables.items()}
+    boxes = {cle: (t['x'], t['y'], *taille_table(t)) for cle, t in tables.items()}
     if not boxes:
         return '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
     m = 40
@@ -2959,13 +2925,14 @@ def diagnostiquer(args, ap):
                 a['disconnected_tables'] = diag['tables']
             if any(a.values()):
                 diag['status'] = 'anomaly'
-    except SystemExit as e:          # charger()/converters call sys.exit on failure
-        diag['status'] = 'error'
-        diag['error'] = str(e)[:500]
-    except Exception as e:
-        diag['status'] = 'error'
-        diag['error'] = f'{type(e).__name__}: {e}'[:500]
+    except (SystemExit, Exception) as e:  # charger()/converters call sys.exit on failure
+        diag['status'], diag['error'] = 'error', message_erreur(e)
     print(json.dumps(diag, ensure_ascii=False, indent=2))
+
+
+def message_erreur(e):
+    """An error for a JSON report: sys.exit's message, else the exception."""
+    return (str(e) if isinstance(e, SystemExit) else f'{type(e).__name__}: {e}')[:500]
 
 
 def lint_schema(tables, fks):
@@ -3030,10 +2997,8 @@ def linter(args, ap):
         out['violations'] = lint_schema(tables, fks)
         for v in out['violations']:
             out['counts'][v['rule']] = out['counts'].get(v['rule'], 0) + 1
-    except SystemExit as e:
-        out['error'] = str(e)[:500]
-    except Exception as e:
-        out['error'] = f'{type(e).__name__}: {e}'[:500]
+    except (SystemExit, Exception) as e:
+        out['error'] = message_erreur(e)
     print(json.dumps(out, ensure_ascii=False, indent=2))
     if args.fail_on:
         rang = {'info': 1, 'warning': 2, 'error': 3}
@@ -3064,6 +3029,15 @@ def surveiller(args, ap):
         print('\nstopped.')
 
 
+def ecrire(args, texte, tables, fks, genre):
+    """A text output (Mermaid, dictionary, SVG) to -o if given, else stdout."""
+    if args.sortie:
+        Path(args.sortie).write_text(texte)
+        print(f'{len(tables)} tables, {len(fks)} FKs → {args.sortie} ({genre})')
+    else:
+        sys.stdout.write(texte)
+
+
 def generer(args, ap):
     if args.db:
         source, dialecte = sql_depuis_db(args.db)
@@ -3090,7 +3064,7 @@ def generer(args, ap):
             tables, fks, dialecte = charger(source, args.dialect)
         elif all(not f.endswith(speciales) for f in args.sql):
             combine = '\n\n'.join(lire_texte(f) for f in args.sql)
-            tmp = Path(tempfile.mkdtemp(prefix='mcdview-')) / 'merged.sql'
+            tmp = fichier_temp('merged.sql')
             tmp.write_text(combine)
             tables, fks, dialecte = analyser(str(tmp), args.dialect)
         else:
@@ -3111,21 +3085,11 @@ def generer(args, ap):
                  + indice_dialecte(source))
 
     if args.to_mermaid:
-        mmd = vers_mermaid(tables, fks)
-        if args.sortie:
-            Path(args.sortie).write_text(mmd)
-            print(f'{len(tables)} tables, {len(fks)} FKs → {args.sortie} (Mermaid)')
-        else:
-            sys.stdout.write(mmd)
+        ecrire(args, vers_mermaid(tables, fks), tables, fks, 'Mermaid')
         return
 
     if args.to_dico:
-        md = vers_dico(tables, fks, args.titre or nom_defaut)
-        if args.sortie:
-            Path(args.sortie).write_text(md)
-            print(f'{len(tables)} tables, {len(fks)} FKs → {args.sortie} (data dictionary)')
-        else:
-            sys.stdout.write(md)
+        ecrire(args, vers_dico(tables, fks, args.titre or nom_defaut), tables, fks, 'data dictionary')
         return
 
     if args.diff:
@@ -3140,14 +3104,7 @@ def generer(args, ap):
         placement_auto(tables, fks)
 
     if args.to_preview:
-        for i, s in enumerate(sorted({t['schema'] for t in tables.values()})):
-            couleurs.setdefault(s, PALETTE[i % len(PALETTE)])
-        svg = vers_svg(tables, fks, couleurs)
-        if args.sortie:
-            Path(args.sortie).write_text(svg)
-            print(f'{len(tables)} tables, {len(fks)} FKs → {args.sortie} (SVG preview)')
-        else:
-            sys.stdout.write(svg)
+        ecrire(args, vers_svg(tables, fks, colorer(tables, couleurs)), tables, fks, 'SVG preview')
         return
 
     if args.fk_audit:
