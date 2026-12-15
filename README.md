@@ -350,6 +350,7 @@ file's header.
 
 | Version | Date       | Changes |
 |---------|------------|---------|
+| 1.1.3   | 2026-12-15 | Add the v0.37.3 changelog entry |
 | 1.1.2   | 2026-11-30 | Add the v0.37.2 changelog entry |
 | 1.1.1   | 2026-11-30 | Add the v0.37.1 changelog entry |
 | 1.1.0   | 2026-11-30 | Add the 44-second video tour (English, with a French link) |
@@ -363,6 +364,17 @@ file's header.
 | 1.0.0   | 2026-09-01 | Initialize; add a CI section (local flags + hosted GitHub/GitLab integrations), document `--to-dico`/`--to-preview`/`--lint`/`--fail-on`, add the blog link, reconcile the tested-at-scale figure |
 
 ## Changelog
+
+### v0.37.3 — Shared helpers in the parser and the page (2026-12-15)
+
+- Internal refactor, no change in behaviour. Regex fragments, foreign-key
+  creation, the model comparison used by `--diff`, and the text outputs now
+  each go through one shared helper in `mcdview.py`. The page script shares
+  its storage, layout and link-drawing code between the live view and the SVG
+  export. The browser tests use one headless Chrome harness, `tests/chrome.py`.
+- Checked against v0.37.2: the parsed model is identical on 15,216 test files,
+  131 CLI outputs are byte for byte the same apart from the page script, and
+  parse time is unchanged.
 
 ### v0.37.2 — Files read natively get their own dialect label (2026-11-30)
 
